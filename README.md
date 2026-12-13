@@ -15,6 +15,8 @@ crates.io, and some names and signatures may still change before their first rel
 
 **Documentation:** [signalsandsorcery.com/components/summoner-plugin-host](https://signalsandsorcery.com/components/summoner-plugin-host/) · [all twelve components](https://signalsandsorcery.com/components/) · [for agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
+[Platform support](#platform-support) · [Host overview](#how-it-is-used) · [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine)
+
 ## What it does
 
 Third-party plugins are the least trusted code in any audio application. A plugin can crash, deadlock, leak, take
@@ -208,7 +210,7 @@ exercise every failure path without installing a single third-party plugin.
 - **Safe code above the floor.** Every Summoner crate except `summoner-sys` and `summoner-sys-ui` is
   `#![forbid(unsafe_code)]`; those two hold the host program's system and plugin-SDK calls, one module per surface,
   each `unsafe` block with its safety comment. The supervisor's system calls (shared memory,
-  process spawn, descriptor passing) live in [Runecraft](https://github.com/shiehn/runecraft-audio-core), each with a
+  process spawn, descriptor passing) live in [Runecraft](https://github.com/signalsandsorcery/runecraft-audio-core), each with a
   written safety contract.
 - **Your application decides.** The state hash is injected, the clock is injectable, and logging goes to a sink you
   provide (or nowhere).
@@ -234,7 +236,7 @@ The helper's realtime threads can join the host application's audio workgroup on
 together.
 
 WebAssembly is out of scope: a browser can't load native plugins. A web build could still drive a native Summoner
-through [Grimoire](https://github.com/shiehn/grimoire-daw-engine)'s protocol.
+through [Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine)'s protocol.
 
 An in-process mode, for simple tools that would rather trade isolation for simplicity, is planned behind the same API.
 
@@ -242,20 +244,20 @@ An in-process mode, for simple tools that would rather trade isolation for simpl
 
 Summoner sits in the "sound and devices" row of Signals & Sorcery. It depends only on the floor:
 
-- [Runecraft](https://github.com/shiehn/runecraft-audio-core) for the log contract, the realtime helpers and the
+- [Runecraft](https://github.com/signalsandsorcery/runecraft-audio-core) for the log contract, the realtime helpers and the
   process and shared-memory primitives;
-- [Orrery](https://github.com/shiehn/orrery-musical-time) for the transport it passes to plugins (tempo, position,
+- [Orrery](https://github.com/signalsandsorcery/orrery-musical-time) for the transport it passes to plugins (tempo, position,
   loop points, bar start).
 
-Above it, [Leyline](https://github.com/shiehn/leyline-audio-graph) wraps a chain link as a graph node and
-[Grimoire](https://github.com/shiehn/grimoire-daw-engine) wires plugin chains into a full engine. Neither is
+Above it, [Leyline](https://github.com/signalsandsorcery/leyline-audio-graph) wraps a chain link as a graph node and
+[Grimoire](https://github.com/signalsandsorcery/grimoire-daw-engine) wires plugin chains into a full engine. Neither is
 required: an effects rack, a batch processor or a plugin test rig can use Summoner with nothing else from Signals &
 Sorcery.
 
 What Summoner deliberately doesn't do:
 
 - **No audio graph and no mixing.** It runs chains; routing them is the graph's job.
-- **No audio devices.** Your application (or [Aethergate](https://github.com/shiehn/aethergate-audio-platform))
+- **No audio devices.** Your application (or [Aethergate](https://github.com/signalsandsorcery/aethergate-audio-platform))
   owns the device and calls Summoner from its callback.
 - **No project model.** It doesn't decide which plugins to load or where state is saved. It hands you the bytes.
 - **No plugin authoring.** For writing plugins in Rust, crates such as nih-plug and clack already serve that well.
@@ -273,20 +275,20 @@ make a complete engine for audio applications and DAWs. Components meet at small
 data types, a wire protocol and documented file formats), never at each other's internals, so any one of them can be
 replaced by another crate or by your own code.
 
-| Component | Repository | Role | Status |
-|---|---|---|---|
-| [Runecraft](https://signalsandsorcery.com/components/runecraft-audio-core/) | [runecraft-audio-core](https://github.com/shiehn/runecraft-audio-core) | Shared contracts, realtime safety, process isolation and realtime-safe logging: the floor every other component stands on | Available (0.4, macOS) |
-| [Orrery](https://signalsandsorcery.com/components/orrery-musical-time/) | [orrery-musical-time](https://github.com/shiehn/orrery-musical-time) | Tempo and meter, transports, bar, beat and sample maths, timed MIDI | Available (0.4, macOS) |
-| [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/) | [summoner-plugin-host](https://github.com/shiehn/summoner-plugin-host) | Out-of-process VST3 and Audio Unit plugin hosting with crash isolation | Available (0.4, macOS) |
-| [Aethergate](https://signalsandsorcery.com/components/aethergate-audio-platform/) | [aethergate-audio-platform](https://github.com/shiehn/aethergate-audio-platform) | Audio devices (cpal, CoreAudio, a fake device for tests) and shared-memory meters | Planned |
-| [Leyline](https://signalsandsorcery.com/components/leyline-audio-graph/) | [leyline-audio-graph](https://github.com/shiehn/leyline-audio-graph) | A realtime audio graph with delay compensation, and a compiler from an edit model to a graph | Planned |
-| [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/shiehn/cantrips-audio-dsp) | Built-in mixer DSP: sampler, fader, pan, meters, compressor | Planned |
-| [Scriptorium](https://signalsandsorcery.com/components/scriptorium-audio-media/) | [scriptorium-audio-media](https://github.com/shiehn/scriptorium-audio-media) | Decode and encode, a sample store, streaming voices, crash-safe recording | Planned |
-| [Tapestry](https://signalsandsorcery.com/components/tapestry-session-model/) | [tapestry-session-model](https://github.com/shiehn/tapestry-session-model) | Tracks, clips, lanes and scenes; edits with undo; a crash-safe project store | Planned |
-| [Procession](https://signalsandsorcery.com/components/procession-timeline-engine/) | [procession-timeline-engine](https://github.com/shiehn/procession-timeline-engine) | What plays in each block: regions, notes, automation, launches | Planned |
-| [Grimoire](https://signalsandsorcery.com/components/grimoire-daw-engine/) | [grimoire-daw-engine](https://github.com/shiehn/grimoire-daw-engine) | The assembled engine and its headless JSON-RPC protocol | Planned |
-| [Familiar](https://signalsandsorcery.com/components/familiar-plugin-sdk/) | [familiar-plugin-sdk](https://github.com/shiehn/familiar-plugin-sdk) | An SDK for plugins and panels that extend a Signals & Sorcery engine | Planned |
-| [Glyphwork](https://signalsandsorcery.com/components/glyphwork-audio-ui/) | [glyphwork-audio-ui](https://github.com/shiehn/glyphwork-audio-ui) | Audio UI widgets: meters, knobs, faders, waveforms | Planned |
+| Component | Repository | Role |
+|---|---|---|
+| [Runecraft](https://signalsandsorcery.com/components/runecraft-audio-core/) | [runecraft-audio-core](https://github.com/signalsandsorcery/runecraft-audio-core) | Shared contracts, realtime safety, process isolation and realtime-safe logging: the floor every other component stands on |
+| [Orrery](https://signalsandsorcery.com/components/orrery-musical-time/) | [orrery-musical-time](https://github.com/signalsandsorcery/orrery-musical-time) | Tempo and meter, transports, bar, beat and sample maths, timed MIDI |
+| [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/) | [summoner-plugin-host](https://github.com/signalsandsorcery/summoner-plugin-host) | Out-of-process VST3 and Audio Unit plugin hosting with crash isolation |
+| [Aethergate](https://signalsandsorcery.com/components/aethergate-audio-platform/) | [aethergate-audio-platform](https://github.com/signalsandsorcery/aethergate-audio-platform) | Audio devices (cpal, CoreAudio, a fake device for tests) and shared-memory meters |
+| [Leyline](https://signalsandsorcery.com/components/leyline-audio-graph/) | [leyline-audio-graph](https://github.com/signalsandsorcery/leyline-audio-graph) | A realtime audio graph with delay compensation, and a compiler from an edit model to a graph |
+| [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/signalsandsorcery/cantrips-audio-dsp) | Built-in mixer DSP: sampler, fader, pan, meters, compressor |
+| [Scriptorium](https://signalsandsorcery.com/components/scriptorium-audio-media/) | [scriptorium-audio-media](https://github.com/signalsandsorcery/scriptorium-audio-media) | Decode and encode, a sample store, streaming voices, crash-safe recording |
+| [Tapestry](https://signalsandsorcery.com/components/tapestry-session-model/) | [tapestry-session-model](https://github.com/signalsandsorcery/tapestry-session-model) | Tracks, clips, lanes and scenes; edits with undo; a crash-safe project store |
+| [Procession](https://signalsandsorcery.com/components/procession-timeline-engine/) | [procession-timeline-engine](https://github.com/signalsandsorcery/procession-timeline-engine) | What plays in each block: regions, notes, automation, launches |
+| [Grimoire](https://signalsandsorcery.com/components/grimoire-daw-engine/) | [grimoire-daw-engine](https://github.com/signalsandsorcery/grimoire-daw-engine) | The assembled engine and its headless JSON-RPC protocol |
+| [Familiar](https://signalsandsorcery.com/components/familiar-plugin-sdk/) | [familiar-plugin-sdk](https://github.com/signalsandsorcery/familiar-plugin-sdk) | An SDK for plugins and panels that extend a Signals & Sorcery engine |
+| [Glyphwork](https://signalsandsorcery.com/components/glyphwork-audio-ui/) | [glyphwork-audio-ui](https://github.com/signalsandsorcery/glyphwork-audio-ui) | Audio UI widgets: meters, knobs, faders, waveforms |
 
 Dependencies point down, never up. A component may depend on components in the rows below it, never on one above
 it, and most need far less than everything below them.
