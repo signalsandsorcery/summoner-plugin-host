@@ -4,7 +4,7 @@ description = "VST3 slots for the host child: a slot's bundle and class id, the 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = false
 
 [dependencies]
 runecraft-rt.workspace = true

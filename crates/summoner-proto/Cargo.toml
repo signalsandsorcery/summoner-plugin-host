@@ -4,7 +4,12 @@ description = "The plugin-host child protocol: the region layout and its field t
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 publish.workspace = true
+readme = "../../README.md"
+categories = ["multimedia::audio"]
+keywords = ["audio", "plugin", "vst3", "au"]
 
 [dependencies]
 # The log contract the codec checks a log.set word and a correlation id against (levels, the corr grammar).

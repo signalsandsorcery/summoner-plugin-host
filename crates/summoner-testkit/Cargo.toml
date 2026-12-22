@@ -4,7 +4,7 @@ description = "The plugin host's test double: a child that speaks the real proto
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = false
 
 [dependencies]
 summoner-proto.workspace = true

@@ -7,13 +7,14 @@ version = "0.4.3"
 edition = "2024"
 rust-version = "1.99.1"
 license = "MIT"
-repository = "https://github.com/shiehn/summoner-plugin-host"
-publish = false
+repository = "https://github.com/signalsandsorcery/summoner-plugin-host"
+homepage = "https://signalsandsorcery.com/components/summoner-plugin-host/"
+publish = true
 
 [workspace.dependencies]
-summoner-proto = { path = "crates/summoner-proto" }
-summoner-rt = { path = "crates/summoner-rt" }
-summoner-plugin = { path = "crates/summoner-plugin" }
+summoner-proto = { path = "crates/summoner-proto", version = "0.4.3" }
+summoner-rt = { path = "crates/summoner-rt", version = "0.4.3" }
+summoner-plugin = { path = "crates/summoner-plugin", version = "0.4.3" }
 summoner = { path = "crates/summoner" }
 summoner-scan = { path = "crates/summoner-scan" }
 summoner-testkit = { path = "crates/summoner-testkit" }
@@ -26,11 +27,11 @@ summoner-probe = { path = "crates/summoner-probe" }
 summoner-probe-bin = { path = "crates/summoner-probe-bin" }
 summoner-testproc = { path = "crates/summoner-testproc" }
 summoner-host = { path = "crates/summoner-host" }
-orrery-time = { git = "https://github.com/shiehn/orrery-musical-time.git", rev = "bc72bc1bbd4cd2b2f8ce51d4aecc03787f8e0f4d" }
-runecraft-contracts = { git = "https://github.com/shiehn/runecraft-audio-core.git", rev = "fb08da6d45be6eaa951b1b4a2133df29145927bd" }
-runecraft-ipc = { git = "https://github.com/shiehn/runecraft-audio-core.git", rev = "fb08da6d45be6eaa951b1b4a2133df29145927bd" }
-runecraft-log = { git = "https://github.com/shiehn/runecraft-audio-core.git", rev = "fb08da6d45be6eaa951b1b4a2133df29145927bd" }
-runecraft-rt = { git = "https://github.com/shiehn/runecraft-audio-core.git", rev = "fb08da6d45be6eaa951b1b4a2133df29145927bd" }
+orrery-time = "0.4.0"
+runecraft-contracts = "0.4.1"
+runecraft-ipc = "0.4.1"
+runecraft-log = "0.4.1"
+runecraft-rt = "0.4.1"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

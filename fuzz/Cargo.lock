@@ -84,7 +84,8 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "orrery-time"
 version = "0.4.0"
-source = "git+https://github.com/shiehn/orrery-musical-time.git?rev=bc72bc1bbd4cd2b2f8ce51d4aecc03787f8e0f4d#bc72bc1bbd4cd2b2f8ce51d4aecc03787f8e0f4d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24cfaaa23468b481bff7b0040132e487af51473f7cb91b5470e1032d7656b6e8"
 
 [[package]]
 name = "proc-macro2"
@@ -113,7 +114,8 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 [[package]]
 name = "runecraft-contracts"
 version = "0.4.1"
-source = "git+https://github.com/shiehn/runecraft-audio-core.git?rev=fb08da6d45be6eaa951b1b4a2133df29145927bd#fb08da6d45be6eaa951b1b4a2133df29145927bd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72c34a9925dc5187c134d99450818d73138a7e4478b8437e4c4f1439a6d0d1f7"
 
 [[package]]
 name = "serde"

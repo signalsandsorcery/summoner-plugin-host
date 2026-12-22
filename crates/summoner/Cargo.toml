@@ -4,7 +4,12 @@ description = "The plugin host's supervisor: spawn with the control channel and 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 publish.workspace = true
+readme = "../../README.md"
+categories = ["multimedia::audio"]
+keywords = ["audio", "plugin", "vst3", "au"]
 
 [dependencies]
 # The control-channel frames, the plugin ref, the region layout, the state blob framing.

@@ -68,10 +68,12 @@ dependencies = [
 [[package]]
 name = "familiar-panel-auth"
 version = "0.1.0"
+source = "git+https://github.com/signalsandsorcery/familiar-plugin-sdk.git?rev=cbd2c23d9ec600a6e15cfaf769a9de9021e4e127#cbd2c23d9ec600a6e15cfaf769a9de9021e4e127"
 
 [[package]]
 name = "familiar-wasm-abi"
 version = "0.1.0"
+source = "git+https://github.com/signalsandsorcery/familiar-plugin-sdk.git?rev=cbd2c23d9ec600a6e15cfaf769a9de9021e4e127#cbd2c23d9ec600a6e15cfaf769a9de9021e4e127"
 
 [[package]]
 name = "find-msvc-tools"
@@ -174,7 +176,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "orrery-time"
 version = "0.4.0"
-source = "git+https://github.com/shiehn/orrery-musical-time.git?rev=bc72bc1bbd4cd2b2f8ce51d4aecc03787f8e0f4d#bc72bc1bbd4cd2b2f8ce51d4aecc03787f8e0f4d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24cfaaa23468b481bff7b0040132e487af51473f7cb91b5470e1032d7656b6e8"
 
 [[package]]
 name = "pin-project-lite"
@@ -220,12 +223,14 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 [[package]]
 name = "runecraft-contracts"
 version = "0.4.1"
-source = "git+https://github.com/shiehn/runecraft-audio-core.git?rev=fb08da6d45be6eaa951b1b4a2133df29145927bd#fb08da6d45be6eaa951b1b4a2133df29145927bd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72c34a9925dc5187c134d99450818d73138a7e4478b8437e4c4f1439a6d0d1f7"
 
 [[package]]
 name = "runecraft-core"
 version = "0.4.1"
-source = "git+https://github.com/shiehn/runecraft-audio-core.git?rev=fb08da6d45be6eaa951b1b4a2133df29145927bd#fb08da6d45be6eaa951b1b4a2133df29145927bd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39bb364f141243c260973e589248091987abd6cbc7554a666cc712bd4ed7b020"
 dependencies = [
  "loom",
 ]
@@ -233,7 +238,8 @@ dependencies = [
 [[package]]
 name = "runecraft-ipc"
 version = "0.4.1"
-source = "git+https://github.com/shiehn/runecraft-audio-core.git?rev=fb08da6d45be6eaa951b1b4a2133df29145927bd#fb08da6d45be6eaa951b1b4a2133df29145927bd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "314b75261d30a1bfd42b8b9db0180db7583c0957629f000c79b138f79117508c"
 dependencies = [
  "libc",
  "runecraft-rt",
@@ -243,7 +249,8 @@ dependencies = [
 [[package]]
 name = "runecraft-log"
 version = "0.4.1"
-source = "git+https://github.com/shiehn/runecraft-audio-core.git?rev=fb08da6d45be6eaa951b1b4a2133df29145927bd#fb08da6d45be6eaa951b1b4a2133df29145927bd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48b3ec1a71db1bee596752f7b36b76d712ebadb9d2479a2e523122c8366e3be7"
 dependencies = [
  "runecraft-contracts",
  "runecraft-ipc",
@@ -254,7 +261,8 @@ dependencies = [
 [[package]]
 name = "runecraft-rt"
 version = "0.4.1"
-source = "git+https://github.com/shiehn/runecraft-audio-core.git?rev=fb08da6d45be6eaa951b1b4a2133df29145927bd#fb08da6d45be6eaa951b1b4a2133df29145927bd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "443a0020fd232c9f32f3760109232be4673f1229c6fc1fe461eb72bfb95938c3"
 dependencies = [
  "libc",
  "loom",

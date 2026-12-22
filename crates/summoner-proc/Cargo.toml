@@ -4,7 +4,7 @@ description = "What the child hosts in a chain slot: the Plugin (message-thread 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = false
 
 [dependencies]
 runecraft-rt.workspace = true
