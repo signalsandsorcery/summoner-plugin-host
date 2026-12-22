@@ -4,7 +4,7 @@ description = "The plugin host's scan supervisor: one probe per process in its o
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = false
 
 [dependencies]
 # The supervisor's spawn arguments and crash folder rule, the log seams.

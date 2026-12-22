@@ -4,7 +4,7 @@ description = "The scan child's discovery and validation: one lab bundle (VST3 o
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = false
 
 [dependencies]
 summoner-proto.workspace = true

@@ -4,7 +4,7 @@ description = "summoner-scan-probe, the scan child's stand-in until the scan cod
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = false
 
 [dependencies]
 summoner-probe.workspace = true

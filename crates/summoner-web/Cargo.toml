@@ -14,5 +14,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-familiar-wasm-abi = { path = "../../../familiar-plugin-sdk/crates/familiar-wasm-abi" }
-familiar-panel-auth = { path = "../../../familiar-plugin-sdk/crates/familiar-panel-auth" }
+familiar-wasm-abi = { git = "https://github.com/signalsandsorcery/familiar-plugin-sdk.git", rev = "cbd2c23d9ec600a6e15cfaf769a9de9021e4e127" }
+familiar-panel-auth = { git = "https://github.com/signalsandsorcery/familiar-plugin-sdk.git", rev = "cbd2c23d9ec600a6e15cfaf769a9de9021e4e127" }
