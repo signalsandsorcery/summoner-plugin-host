@@ -113,7 +113,7 @@ pub enum LoadResolution {
         /// Native plugin ID on the desktop host.
         native_id: String,
     },
-    /// Unavailable on this browser session (returns actionable `S-1027` unsupported error; graph continues).
+    /// Unavailable on this browser session (returns an actionable unsupported error; the graph continues).
     Unavailable {
         /// Human-readable reason.
         reason: String,
