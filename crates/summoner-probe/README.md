@@ -4,9 +4,9 @@
 
 **One plugin bundle scanned: its classes discovered, then each one validated.**
 
-`summoner-probe` is the crate that does the work of a plugin scan in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio
-building blocks for building high-performance audio applications and DAWs
-([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-probe` is the crate that does the work of a plugin scan in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 

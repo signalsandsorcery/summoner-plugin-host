@@ -4,9 +4,9 @@
 
 **A test double for a chain slot, configured by knobs, with no plugin on disk.**
 
-`summoner-testproc` is the crate that provides a scriptable stand-in for a hosted plugin in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio
-building blocks for building high-performance audio applications and DAWs
-([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-testproc` is the crate that provides a scriptable stand-in for a hosted plugin in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 

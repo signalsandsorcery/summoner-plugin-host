@@ -4,9 +4,9 @@
 
 **The host program's system calls, behind a safe API.**
 
-`summoner-sys` is the crate that holds the host program's operating-system and plugin-SDK calls in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio
-building blocks for building high-performance audio applications and DAWs
-([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-sys` is the crate that holds the host program's operating-system and plugin-SDK calls in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 

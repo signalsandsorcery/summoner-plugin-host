@@ -5,7 +5,9 @@
 **The protocol between your application and Summoner's host program: the shared-memory layout, the control frames,
 plugin references and the state blob framing.**
 
-`summoner-proto` is the crate that defines every byte the two processes exchange in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio building blocks for building high-performance audio applications and DAWs ([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-proto` is the crate that defines every byte the two processes exchange in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 

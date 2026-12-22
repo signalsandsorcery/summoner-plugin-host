@@ -5,7 +5,9 @@
 **Plugin scanning that cannot take your application down: one probe per process, in its own process group, under a
 time budget, with a verdict for every plugin.**
 
-`summoner-scan` is the crate that scans plugin bundles in processes of their own in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio building blocks for building high-performance audio applications and DAWs ([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-scan` is the crate that scans plugin bundles in processes of their own in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 

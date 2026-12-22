@@ -5,7 +5,9 @@
 **The rules a plugin host applies to every hosted slot: the channel rule, the parameter order and name limits, and
 the handover when a plugin changes its latency.**
 
-`summoner-plugin` is the crate that holds the slot rules every Summoner host applies the same way in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio building blocks for building high-performance audio applications and DAWs ([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-plugin` is the crate that holds the slot rules every Summoner host applies the same way in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 
