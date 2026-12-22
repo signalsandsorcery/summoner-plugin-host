@@ -4,9 +4,9 @@
 
 **`summoner-scan-probe`: the scan process for one plugin bundle.**
 
-`summoner-probe-bin` is the package of the scan process a plugin scan runs for each bundle in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio
-building blocks for building high-performance audio applications and DAWs
-([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-probe-bin` is the package of the scan process a plugin scan runs for each bundle in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 

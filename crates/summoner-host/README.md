@@ -4,9 +4,9 @@
 
 **The host program: the helper process that loads plugins and runs their audio.**
 
-`summoner-host` is the helper executable that runs plugins out of your application's process in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio
-building blocks for building high-performance audio applications and DAWs
-([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-host` is the helper executable that runs plugins out of your application's process in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 

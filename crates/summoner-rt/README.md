@@ -5,7 +5,9 @@
 **The realtime side of Summoner: what your audio callback calls to hand a block to the host program and take its
 output back, without blocking, locking or allocating.**
 
-`summoner-rt` is the crate that runs the per-block exchange between your audio thread and the host program in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio building blocks for building high-performance audio applications and DAWs ([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-rt` is the crate that runs the per-block exchange between your audio thread and the host program in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 

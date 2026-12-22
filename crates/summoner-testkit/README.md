@@ -5,7 +5,9 @@
 **A test double of Summoner's host program: the real protocol over trivial DSP, its behaviour set by knobs, so your
 tests can exercise every failure path without a single third-party plugin.**
 
-`summoner-testkit` is the crate that holds the test double of the host program in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/), and is part of **Signals & Sorcery**, an ecosystem of Rust audio building blocks for building high-performance audio applications and DAWs ([signalsandsorcery.com](https://signalsandsorcery.com)).
+`summoner-testkit` is the crate that holds the test double of the host program in [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/). It is part of
+[Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of
+the open-source audio components its apps are built from.
 
 ## What it is
 
