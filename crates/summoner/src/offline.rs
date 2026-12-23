@@ -723,7 +723,12 @@ mod tests {
     use super::*;
 
     fn spec(frames: usize) -> OfflineSpec {
-        let gain = PluginRef::vst3("/a.vst3", "5341534c4c4142010000005000000000", "gain").unwrap();
+        let path = if cfg!(windows) {
+            r"C:\a.vst3"
+        } else {
+            "/a.vst3"
+        };
+        let gain = PluginRef::vst3(path, "5341534c4c4142010000005000000000", "gain").unwrap();
         OfflineSpec::new(vec![gain], frames)
     }
 
