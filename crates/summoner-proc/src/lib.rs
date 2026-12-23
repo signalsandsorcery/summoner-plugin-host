@@ -403,6 +403,12 @@ pub trait Plugin: Send + Sync {
     fn notice_waiting(&self) -> bool {
         false
     }
+    /// An edit of the plugin's own controller (its window) waits for the next block, so the state does not hold it yet.
+    /// Any thread, the chain thread too: must not block, allocate or call the plugin. The host gives a chain that plays
+    /// nothing one short silent block before it reads such a state. No by default: the plugin takes edits at once.
+    fn edits_waiting(&self) -> bool {
+        false
+    }
     /// How many edits the plugin's own controller has made so far (a VST3 `performEdit`: its editor, or the plugin on
     /// its own). The host moves the slot's `childGen` when it moves. Message thread.
     fn edits(&self) -> u64 {

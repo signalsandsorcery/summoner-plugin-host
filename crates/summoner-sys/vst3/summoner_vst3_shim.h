@@ -149,6 +149,8 @@ int summoner_vst3_editor_create(summoner_vst3_plugin* p, int32_t* w, int32_t* h,
 int summoner_vst3_editor_attach(summoner_vst3_plugin* p, void* nsview, void* set_size, void* get_size, void* window) SUMMONER_NOEXCEPT;
 int summoner_vst3_editor_user_resize(void* ctx, int phase, double* w, double* h) SUMMONER_NOEXCEPT;
 int summoner_vst3_editor_close(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+/* Nonzero while an edit waits for the next block (take_edit would give one). Any thread, no lock. */
+int summoner_vst3_plugin_edit_waiting(const summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 int summoner_vst3_plugin_take_edit(summoner_vst3_plugin* p, uint32_t* id, double* value) SUMMONER_NOEXCEPT;
 int32_t summoner_vst3_param_count(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 int summoner_vst3_param_get(summoner_vst3_plugin* p, int32_t index, summoner_vst3_param* out) SUMMONER_NOEXCEPT;

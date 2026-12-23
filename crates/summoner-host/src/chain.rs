@@ -55,6 +55,8 @@ pub struct SlotEntry {
     /// The plugin's edit count as the message thread last saw it ([`summoner_proc::Plugin::edits`]).
     pub edits_seen: AtomicU64,
     pub editor_open: AtomicBool,
+    /// The silent blocks that took this slot's edits ([`take_idle_edits`]), for `--counters`.
+    pub idle_blocks: AtomicU64,
     /// re-activations run for this slot (a VST3 `kLatencyChanged`); the blocks it passed the bypass signal
     /// through (ST_BYPASSED, the chain thread counts); the cycles over `handover::cycle_budget`; the bypassed blocks
     /// whose delay line could not hold the latency. `bypassed` and `misaligned` go up with each `slot.reactivated`
@@ -281,6 +283,10 @@ const GROUP_BITS: u64 = 3;
 const PARKED_BIT: u64 = 4;
 const NEXT_ROUTE: u64 = 8;
 
+/// How long a state read waits at most for the plugin to take its window's edits, for each of the two steps of
+/// [`Chain::settle_edits`].
+const IDLE_WAIT: Duration = Duration::from_millis(250);
+
 struct PendingUnpark {
     routing: u64,
     group: u32,
@@ -322,6 +328,9 @@ pub struct Chain {
     /// The latency `chain.loaded` or the last `latency.changed` reported (message thread).
     pub reported_latency: AtomicU32,
     stop: AtomicBool,
+    /// The message thread asks for a silent block ([`Chain::settle_edits`]), and how many asks were answered.
+    edits_asked: AtomicBool,
+    edits_answered: AtomicU64,
     tc_us: Option<u64>,
     stats: bool,
     thread: Mutex<Option<JoinHandle<Vec<u64>>>>,
@@ -418,6 +427,8 @@ impl Chain {
             render_ack_floor: AtomicU64::new(0),
             reported_latency: AtomicU32::new(0),
             stop: AtomicBool::new(false),
+            edits_asked: AtomicBool::new(false),
+            edits_answered: AtomicU64::new(0),
             tc_us,
             stats,
             thread: Mutex::new(None),
@@ -522,6 +533,51 @@ impl Chain {
         while !this.stack_tried.load(Ordering::Acquire) && Instant::now() < until {
             std::thread::sleep(Duration::from_micros(50));
         }
+    }
+
+    /// Before slot `i`'s state is read (message thread): the edits of its window that no block has taken are in the plugin,
+    /// so the state holds them also in a song that plays nothing. A chain that plays takes them with its next block, and
+    /// is given two blocks' time to; a parked one, and one that still has no block then, is asked for a silent block
+    /// ([`take_idle_edits`]). Mutation `mutant_idle_edits_wait`: nothing is asked.
+    pub fn settle_edits(&self, i: usize) {
+        let waits = || {
+            let p = self.slots.get(i).and_then(|s| s.plugin.as_ref());
+            p.is_some_and(|p| p.edits_waiting())
+        };
+        if self.render || !waits() || cfg!(mutant_idle_edits_wait) {
+            return;
+        }
+        let step = Duration::from_micros(500);
+        if self.routing.load(Ordering::Acquire) & PARKED_BIT == 0 {
+            let two = Duration::from_secs_f64(2.0 * self.geo.max_frames as f64 / self.rate);
+            let until = Instant::now() + two.clamp(Duration::from_millis(20), IDLE_WAIT);
+            while waits() && Instant::now() < until {
+                std::thread::sleep(step);
+            }
+            if !waits() {
+                // The block that took them is over before the state is read.
+                let taken = self.region.seq().load(Ordering::Acquire);
+                while self.region.ack().load(Ordering::Acquire) < taken && Instant::now() < until {
+                    std::thread::sleep(step);
+                }
+                return;
+            }
+        }
+        let until = Instant::now() + IDLE_WAIT;
+        while waits() && Instant::now() < until {
+            let answered = self.edits_answered.load(Ordering::SeqCst);
+            self.edits_asked.store(true, Ordering::SeqCst);
+            let _ = self.region.seq_waker().wake_all();
+            if self.routing.load(Ordering::Acquire) & PARKED_BIT == 0 {
+                for g in 0..RING_GROUPS {
+                    let _ = self.page.hub_waker(g).wake_all();
+                }
+            }
+            while self.edits_answered.load(Ordering::SeqCst) == answered && Instant::now() < until {
+                std::thread::sleep(step);
+            }
+        }
+        self.edits_asked.store(false, Ordering::SeqCst);
     }
 
     /// Stop the thread and join it within `ms`; `None` when it is wedged inside a plugin (it is abandoned: the
@@ -855,6 +911,11 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
         if seq < done {
             done = seq; // a reset seq: follow it
         }
+        if c.edits_asked.swap(false, Ordering::SeqCst) {
+            take_idle_edits(c, s, seq);
+            c.edits_answered.fetch_add(1, Ordering::SeqCst);
+            continue;
+        }
         // Commit after leaving the previous wait and selecting this iteration's hub.
         // A ring before the new wait starts changes the word already read above.
         if routing != applied_routing {
@@ -907,6 +968,67 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
     }
 }
 
+/// The length of the silent block of [`take_idle_edits`]: a valid block for every plugin, and under a millisecond of a
+/// plugin's own movement or tail.
+const IDLE_FRAMES: usize = 32;
+
+/// The edits of the plugins' own windows that wait for a block, taken in one short silent block of the host's own, whose
+/// output nobody hears: only for a slot that has such edits, and only between the application's blocks (the message
+/// thread asks for it, [`Chain::settle_edits`]). Nothing of it goes to the application: no ack, no meter, no late count.
+/// `last`: the last block's number, whose tempo and place the plugin is told again, stopped.
+fn take_idle_edits(c: &Chain, s: &mut Scratch, last: u64) {
+    let waits = |e: &SlotEntry| e.plugin.as_ref().is_some_and(|p| p.edits_waiting());
+    if c.render || !c.slots.iter().any(waits) {
+        return;
+    }
+    let Some(mut procs) = c.procs.try_lock().filter(|p| p.prepared) else {
+        return;
+    };
+    let _fz = runecraft_rt::fpu::FzScope::enter();
+    let frames = IDLE_FRAMES.min(c.geo.max_frames as usize);
+    let transport = transport_of(&c.region.slot(last), 0);
+    let pr = &mut *procs;
+    let Some(cells) = pr.cells.as_deref() else {
+        return;
+    };
+    s.midi.clear();
+    for (k, entry) in c.slots.iter().enumerate() {
+        let Some(cell) = cells.get(k).filter(|_| waits(entry)) else {
+            continue;
+        };
+        // A slot in a handover keeps its edits for the block after it.
+        if cell.state() != handover::HOSTED {
+            continue;
+        }
+        let mut begun = pr.sides[k].begin(cell);
+        let Some(d) = begun.guard.as_deref_mut().and_then(|g| g.as_mut()) else {
+            continue;
+        };
+        for b in s.bufs.iter_mut() {
+            b[..frames].fill(0.0);
+        }
+        // A plugin that dies in it is named, as in any block.
+        c.region.in_slot().store(k as u32 + 1, Ordering::Release);
+        let io = pr.ios.get(k).copied().unwrap_or_default();
+        summoner_plugin::channels::channel_rule_before(
+            io.inputs,
+            io.outputs,
+            &mut s.bufs[..],
+            frames,
+        );
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            d.process(&mut Block {
+                frames,
+                channels: &mut s.bufs[..],
+                midi: &s.midi,
+                transport: &transport,
+            })
+        }));
+        c.region.in_slot().store(0, Ordering::Release);
+        entry.idle_blocks.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 fn process_seq(c: &Chain, s: &mut Scratch, n: u64) {
     // `--noalloc-blocks`: the counter armed around this whole block, ack included (the first blocks only).
     let counting = c
@@ -938,6 +1060,29 @@ fn io_mutant(name: &str) -> bool {
 #[inline(always)]
 fn io_mutant(_: &str) -> bool {
     false
+}
+
+/// A block's transport, as the application wrote it, with `flags`.
+fn transport_of(slot: &summoner_rt::region::Slot<'_>, flags: u32) -> Transport {
+    let f64at = |o: usize| f64::from_bits(slot.u64(o).load(Ordering::Relaxed));
+    let host_time = slot.u64(S_OUTPUT_HOST_TIME).load(Ordering::Relaxed);
+    Transport {
+        ppq: f64at(S_PPQ),
+        bpm: f64at(S_BPM),
+        time_sig: slot.u32(S_TIME_SIG).load(Ordering::Relaxed),
+        loop_start_ppq: f64at(S_LOOP_START_PPQ),
+        loop_end_ppq: f64at(S_LOOP_END_PPQ),
+        bar_start_ppq: f64at(S_BAR_START_PPQ),
+        flags,
+        time_seconds: f64at(S_TIME_SECONDS),
+        time_samples: slot.u64(S_TIME_SAMPLES).load(Ordering::Relaxed),
+        output_host_time: host_time,
+        output_host_time_ns: if host_time != 0 {
+            runecraft_ipc::bridge::ticks_to_ns(host_time)
+        } else {
+            0
+        },
+    }
 }
 
 fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
@@ -1025,26 +1170,7 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
         }
     }
 
-    // The transport.
-    let f64at = |o: usize| f64::from_bits(slot.u64(o).load(Ordering::Relaxed));
-    let host_time = slot.u64(S_OUTPUT_HOST_TIME).load(Ordering::Relaxed);
-    let transport = Transport {
-        ppq: f64at(S_PPQ),
-        bpm: f64at(S_BPM),
-        time_sig: slot.u32(S_TIME_SIG).load(Ordering::Relaxed),
-        loop_start_ppq: f64at(S_LOOP_START_PPQ),
-        loop_end_ppq: f64at(S_LOOP_END_PPQ),
-        bar_start_ppq: f64at(S_BAR_START_PPQ),
-        flags,
-        time_seconds: f64at(S_TIME_SECONDS),
-        time_samples: slot.u64(S_TIME_SAMPLES).load(Ordering::Relaxed),
-        output_host_time: host_time,
-        output_host_time_ns: if host_time != 0 {
-            runecraft_ipc::bridge::ticks_to_ns(host_time)
-        } else {
-            0
-        },
-    };
+    let transport = transport_of(&slot, flags);
 
     let mut procs = c.procs.try_lock();
     #[allow(unused_mut)]

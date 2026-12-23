@@ -13,6 +13,8 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   the host program confirmed the whole pass. An `OfflineCancel` cancels it from any thread. A pass holds at most
   256 MiB of sound (`MAX_FRAMES`), has a limit on its time, and ends at once when its host program dies. It makes no
   promise of equal samples on every run for a plug-in that changes its latency while it plays.
+- `summoner_proc::Plugin::edits_waiting`: whether an edit of the plug-in's own window waits for the next block. Its default
+  is no.
 - `summoner_proc::Plugin::notice_waiting`: whether the plug-in raised something that the next `poll` will take. It has a
   default (no), so an existing format crate still builds.
 - `summoner_proc::Plugin::restore_state_chunks`: the slot's own earlier state put back, which leaves a value standing that
@@ -28,6 +30,10 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Fixed
 
+- VST3: a knob turned in a plug-in's window while the song plays nothing is in the state read after it, so a save keeps it.
+  No block came to take the edit to the plug-in, so the state still held the old value. The host program now gives the
+  plug-in one silent block of its own (32 samples, its output thrown away) before it reads such a state: only when an edit
+  waits, and never between the blocks of a chain that plays.
 - VST3: a state set after a parameter value or an edit in the plug-in's window replaces them, also when no block has run in
   between (a stopped song). Before, the next block gave the plug-in the older value after the state, so an undo was lost.
 - A render waits while a plug-in changes its latency, from the block in which the plug-in asked, and no longer plays on

@@ -167,6 +167,12 @@ public:
         tail.store(t + 1, std::memory_order_release);
         return true;
     }
+    // Whether an edit waits for the chain thread's next block. Any thread; at the instant it is asked.
+    bool waiting() const {
+        const uint32_t h = head.load(std::memory_order_acquire);
+        return int32_t(h - tail.load(std::memory_order_acquire)) > 0 &&
+               int32_t(h - floor.load(std::memory_order_acquire)) > 0;
+    }
     // A component state replaced everything edited before `at` (a `head`, read before the state was set).
     void replaced(uint32_t at) { floor.store(at, std::memory_order_release); }
     tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
@@ -916,6 +922,10 @@ int32_t summoner_vst3_plugin_flush_outputs(summoner_vst3_plugin* p) noexcept {
 
 uint64_t summoner_vst3_plugin_edit_count(summoner_vst3_plugin* p) noexcept {
     return p->handler.edits.load(std::memory_order_acquire);
+}
+
+int summoner_vst3_plugin_edit_waiting(const summoner_vst3_plugin* p) noexcept {
+    return p->handler.waiting() ? 1 : 0;
 }
 
 int summoner_vst3_plugin_take_edit(summoner_vst3_plugin* p, uint32_t* id, double* value) noexcept {

@@ -1370,6 +1370,7 @@ fn load(
             child_gen: AtomicU64::new(1),
             edits_seen: AtomicU64::new(0),
             editor_open: AtomicBool::new(false),
+            idle_blocks: AtomicU64::new(0),
             reactivations: AtomicU64::new(0),
             bypassed: AtomicU64::new(0),
             bypassed_total: AtomicU64::new(0),
@@ -2044,6 +2045,7 @@ fn get_state(sh: &Shared, id: u64, m: codec::StateGet) {
         );
     };
     sh.status(OP_GET_STATE, m.chain_key, m.slot, &s.name);
+    c.settle_edits(i);
     let blob = framed_state(p.as_ref(), sh.param_edit_receipts.load(Ordering::Acquire));
     sh.clear_status();
     let child_gen = s.child_gen.load(Ordering::SeqCst);
@@ -2133,6 +2135,7 @@ fn editor_close(sh: &Shared, ui: &mut Ui, m: codec::EditorRef) {
         sh.status(OP_EDITOR, m.chain_key, i as u32, &s.name);
         // The close: the view removed and released, the window closed; then the authoritative state.
         close_window(sh, ui, (m.chain_key, i as u32), Some(p));
+        c.settle_edits(i);
         let blob = framed(p.as_ref());
         sh.clear_status();
         // A state blob, as state.get answers. Every window the child closes is
@@ -2367,6 +2370,10 @@ fn shutdown(sh: &Shared, id: u64) -> ! {
                 s.plugin.as_ref().map_or(0, |p| p.dropped_params()),
                 s.misaligned.load(Ordering::Relaxed),
                 s.calls.load(Ordering::Relaxed)
+            ));
+            counters.push_str(&format!(
+                "chain {key} slot {i} idle_blocks {}\n",
+                s.idle_blocks.load(Ordering::Relaxed)
             ));
         }
         counters.push_str(&format!(

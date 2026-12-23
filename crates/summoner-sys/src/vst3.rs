@@ -218,6 +218,7 @@ unsafe extern "C" {
     fn summoner_vst3_plugin_take_restart(p: *mut RawPlugin) -> i32;
     fn summoner_vst3_plugin_restart_raised(p: *const RawPlugin) -> i32;
     fn summoner_vst3_plugin_edit_count(p: *mut RawPlugin) -> u64;
+    fn summoner_vst3_plugin_edit_waiting(p: *const RawPlugin) -> i32;
     fn summoner_vst3_controller_set_param(p: *mut RawPlugin, id: u32, value: f64) -> i32;
     fn summoner_vst3_plugin_flush_outputs(p: *mut RawPlugin) -> i32;
     fn summoner_vst3_editor_create(
@@ -509,6 +510,13 @@ impl RestartFlag {
     pub fn raised(&self) -> i32 {
         // SAFETY: `raw` is live; the shim reads one atomic of its own record.
         unsafe { summoner_vst3_plugin_restart_raised(self.0.ptr.as_ptr()) }
+    }
+
+    /// Whether an edit of the plugin's controller waits for the next block ([`Processor::take_edit`]). Any thread, as
+    /// [`RestartFlag::raised`].
+    pub fn edit_waiting(&self) -> bool {
+        // SAFETY: `raw` is live; the shim reads atomics of its own record.
+        unsafe { summoner_vst3_plugin_edit_waiting(self.0.ptr.as_ptr()) != 0 }
     }
 }
 

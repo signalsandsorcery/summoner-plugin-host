@@ -1,0 +1,210 @@
+//! A knob turned in a plugin's window while the song plays nothing: no block comes that would take it to the plugin's
+//! processor, and the state read for a save must hold it all the same. The lab instrument's own edits stand for the
+//! window's (`EDIT=<id>:<millionths>`, performEdit from its controller).
+#![forbid(unsafe_code)]
+
+mod common;
+
+use common::drive::{Bridged, Drive};
+use common::*;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use summoner::supervisor::{Command, Event};
+use summoner_rt::rt::ChainLink;
+
+const B: usize = null_harness::B;
+
+/// The lab instrument whose controller edits.
+fn load(rig: &mut Rig, key: u64) -> Arc<ChainLink> {
+    let xml = vst3_ref(
+        &lab_plugins::at("vst3/summoner-lab-ctxmidi.vst3"),
+        &lab_cid(2, 0x50, 0x44),
+        "Summoner Lab Context MIDI",
+    );
+    load_xml(rig, key, &xml)
+}
+
+fn load_xml(rig: &mut Rig, key: u64, xml: &str) -> Arc<ChainLink> {
+    rig.send(Command::Load {
+        key,
+        spec: spec(&[xml]),
+        states: vec![],
+    });
+    match rig.wait(|e| {
+        matches!(e, Event::ChainReady { key: k, .. } | Event::ChainDown { key: k, .. } if *k == key)
+    }) {
+        Event::ChainReady { slots, link, .. } => {
+            assert!(slots[0].ok, "not hosted: {slots:?}");
+            link
+        }
+        e => panic!("the chain did not load: {e:?}"),
+    }
+}
+
+/// Its first parameter turned to a half in the window.
+fn turn(rig: &mut Rig, key: u64, generation: u64) {
+    rig.send(Command::SetState {
+        key,
+        state: vst3_state(0, generation, b"EDIT=0:500000"),
+    });
+    rig.wait(|e| matches!(e, Event::StateApplied { key: k, .. } if *k == key));
+}
+
+fn instrument(link: &Arc<ChainLink>) -> Bridged {
+    Bridged {
+        fx: false,
+        ..Bridged::fx(link)
+    }
+}
+
+fn read(rig: &mut Rig, key: u64) -> Vec<u8> {
+    rig.send(Command::GetState { key, slot: 0 });
+    match rig.wait(|e| matches!(e, Event::StateRead { key: k, .. } if *k == key)) {
+        Event::StateRead { blob, .. } => blob.to_vec(),
+        _ => unreachable!(),
+    }
+}
+
+/// The silent blocks each chain's slot 0 took, from `--counters`, at the end.
+fn idle_blocks(rig: Rig, counters: &std::path::Path, key: u64) -> u64 {
+    drop(rig);
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let text = std::fs::read_to_string(counters).unwrap_or_default();
+        let start = format!("chain {key} slot 0 idle_blocks ");
+        if let Some(l) = text.lines().find_map(|l| l.strip_prefix(&start)) {
+            return l.parse().unwrap();
+        }
+        assert!(Instant::now() < end, "no counters: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn rig(name: &str) -> (Rig, std::path::PathBuf) {
+    let counters = scratch(name).join("counters.txt");
+    let args = vec!["--counters".into(), counters.clone().into()];
+    (Rig::start_with(name, args), counters)
+}
+
+/// What the state is once a block has taken the turn: the measure for the tests below.
+fn turned_by_a_block() -> Vec<u8> {
+    let (mut rig, _) = rig("idle-edits-measure");
+    let link = load(&mut rig, 1);
+    let before = read(&mut rig, 1);
+    turn(&mut rig, 1, 1);
+    let mut eng = Drive::new(noise(4_800), vec![instrument(&link)], B);
+    for _ in 0..8 {
+        eng.block();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let after = read(&mut rig, 1);
+    assert_ne!(before, after, "the turn is in the state");
+    after
+}
+
+/// Never played, and parked as the chain of a scene that is not on: the read right after the turn holds it, with one silent
+/// block, and a second read takes none. A new plugin given that state sounds with it. Mutation: `mutant_idle_edits_wait`.
+#[test]
+fn a_turn_in_a_silent_song_is_in_the_state_read_right_after_it() {
+    if lab_plugins::absent("a_turn_in_a_silent_song_is_in_the_state_read_right_after_it") {
+        return;
+    }
+    let want = turned_by_a_block();
+    for park in [false, true] {
+        let (mut rig, counters) = rig(if park {
+            "idle-edits-parked"
+        } else {
+            "idle-edits-still"
+        });
+        let link = load(&mut rig, 1);
+        if park {
+            rig.send(Command::Park { key: 1 });
+            rig.wait(|e| matches!(e, Event::Parked { key: 1 }));
+        }
+        turn(&mut rig, 1, 1);
+        let asked = Instant::now();
+        let got = read(&mut rig, 1);
+        let took = asked.elapsed();
+        assert_eq!(got, want, "parked {park}");
+        assert_eq!(read(&mut rig, 1), want);
+        println!("parked {park}: the read took {took:?}");
+        // The engine's own counters know nothing of it: no block was asked for or answered.
+        assert_eq!(
+            link.region.ack().load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert_eq!(idle_blocks(rig, &counters, 1), 1, "parked {park}");
+    }
+}
+
+/// While blocks flow the next one takes the turn, and no silent block is ever put between two of them.
+#[test]
+fn a_playing_chain_takes_a_turn_with_its_own_blocks() {
+    if lab_plugins::absent("a_playing_chain_takes_a_turn_with_its_own_blocks") {
+        return;
+    }
+    let want = turned_by_a_block();
+    let (mut rig, counters) = rig("idle-edits-playing");
+    let link = load(&mut rig, 1);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let audio = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut eng = Drive::new(noise(48_000), vec![instrument(&link)], B);
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                eng.block();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        })
+    };
+    for n in 1..=50 {
+        turn(&mut rig, 1, n);
+        assert_eq!(read(&mut rig, 1), want, "turn {n}");
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    audio.join().unwrap();
+    assert_eq!(idle_blocks(rig, &counters, 1), 0);
+}
+
+/// One scene plays while the window of another scene's plugin is turned: the playing chain's sound is, sample for sample, the
+/// one without the turn, and a state read with no turn waiting is no block at all.
+#[test]
+fn a_turn_in_one_chain_leaves_the_playing_one_alone() {
+    if lab_plugins::absent("a_turn_in_one_chain_leaves_the_playing_one_alone") {
+        return;
+    }
+    let want = turned_by_a_block();
+    let mut heard = Vec::new();
+    for turned in [false, true] {
+        let name = format!("idle-edits-other-{turned}");
+        let (mut rig, counters) = rig(&name);
+        let gain = vst3_ref(
+            &lab_plugins::at("vst3/summoner-lab-gain.vst3"),
+            &lab_cid(1, 0x50, 0),
+            "Summoner Lab Gain",
+        );
+        let playing = load_xml(&mut rig, 1, &gain);
+        load(&mut rig, 2);
+        rig.send(Command::Park { key: 2 });
+        rig.wait(|e| matches!(e, Event::Parked { key: 2 }));
+        let mut eng = Drive::new(noise(48_000), vec![Bridged::fx(&playing)], B);
+        let mut out = Vec::new();
+        for n in 0..200 {
+            eng.block();
+            out.extend_from_slice(&eng.out);
+            std::thread::sleep(Duration::from_millis(2));
+            if n == 100 {
+                if turned {
+                    turn(&mut rig, 2, 1);
+                    assert_eq!(read(&mut rig, 2), want);
+                } else {
+                    read(&mut rig, 2);
+                }
+            }
+        }
+        assert!(out.iter().any(|x| *x != 0.0));
+        heard.push(out);
+        assert_eq!(idle_blocks(rig, &counters, 2), u64::from(turned));
+    }
+    assert!(heard[0] == heard[1], "the playing chain's samples");
+}

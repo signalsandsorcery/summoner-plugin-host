@@ -647,6 +647,10 @@ impl Plugin for Vst3Plugin {
         (self.0.restart.raised() | self.0.held_restart.load(Ordering::Acquire)) & holds != 0
     }
 
+    fn edits_waiting(&self) -> bool {
+        self.0.restart.edit_waiting()
+    }
+
     fn edits(&self) -> u64 {
         self.0.inst.lock().unwrap().edit_count()
     }
