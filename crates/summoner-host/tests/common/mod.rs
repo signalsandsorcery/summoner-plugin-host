@@ -751,11 +751,20 @@ pub fn rss_fds(pid: u32) -> (u64, usize) {
 }
 
 /// SIGKILL a process this test spawned, by its raw pid (the floor keeps its raw signal crate-private, so a test
-/// that plays the host application with a raw pid kills through `/bin/kill -9`). True when the signal was sent.
+/// that plays the host application with a raw pid kills through `/bin/kill -9`, on Windows `taskkill /F`). True when the
+/// signal was sent.
 #[allow(dead_code)]
 pub fn sigkill(pid: u32) -> bool {
-    std::process::Command::new("/bin/kill")
-        .args(["-9", &pid.to_string()])
+    let mut kill = if cfg!(windows) {
+        let mut c = std::process::Command::new("taskkill");
+        c.args(["/F", "/PID"]);
+        c
+    } else {
+        let mut c = std::process::Command::new("/bin/kill");
+        c.arg("-9");
+        c
+    };
+    kill.arg(pid.to_string())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
