@@ -38,7 +38,8 @@ Summoner handles:
 - **Parameters.** Parameter lists are read in pages, and single parameters can be set by the plugin's own id.
 - **Editors.** Plugin editor windows open and close in the helper process, which owns them.
 - **Offline render.** A chain can run in a render mode with a synchronous, one-block-at-a-time exchange, so offline
-  bounces use the same plugins and code as live playback.
+  bounces use the same plugins and code as live playback. `summoner::offline` does a whole pass for you and gives the
+  sound out only when the host program confirmed it.
 - **Failure handling.** Crashes, hangs and protocol faults are detected, reported as events, and recovered from:
   the helper process is respawned with backoff, chains are reloaded with their last known state, and a plugin that
   keeps crashing is quarantined.

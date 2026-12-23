@@ -2,6 +2,16 @@
 
 Summoner is pre-1.0: a minor release may change the public API. Each such change is listed here.
 
+## Unreleased
+
+### Added
+
+- `summoner::offline`: one pass of a plug-in chain, not in realtime. `OfflinePass::prepare` starts a host program of its
+  own and loads the chain with its states, `render_block` renders one block, and `finish` gives the sound out only when
+  the host program confirmed the whole pass. An `OfflineCancel` cancels it from any thread. A pass holds at most
+  256 MiB of sound (`MAX_FRAMES`), has a limit on its time, and ends at once when its host program dies. It makes no
+  promise of equal samples on every run for a plug-in that changes its latency while it plays.
+
 ## 0.4.3
 
 ### Added

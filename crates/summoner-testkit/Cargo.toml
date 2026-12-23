@@ -35,6 +35,11 @@ harness = false
 name = "scan_mode_supervisor"
 harness = false
 
+# One offline pass against the test double, whose binary this one is too.
+[[test]]
+name = "offline_pass"
+harness = false
+
 # The fake host's parent watch (src/fake_host.rs): mutant_fake_parent_read_late (the parent read after set-up) and
 # mutant_fake_parent_launchd_alive (launchd as the parent not gone) each fail the host application's orphan-watch before-main
 # cases (RUSTFLAGS="--cfg <mutant>" in a separate target dir; never in a normal build).

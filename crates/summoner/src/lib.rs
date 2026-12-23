@@ -4,6 +4,7 @@
 //!   mach route, the chain catalogue, generations, the save burst, respawn with its gate, quarantine, the wedge
 //!   detector. Its records go to the [`runecraft_contracts::log::LogSink`] and its state blob hashes to the
 //!   [`runecraft_contracts::digest::StateHasher`] its `Config` names.
+//! - [`offline`]: one pass of a chain, not in realtime, whose sound is given out only when the host program confirmed it.
 //! - [`depth`]: the adaptive pipeline depth.
 //! - [`clock`]: the supervisor's injectable clock.
 //!
@@ -14,6 +15,8 @@
 
 pub mod clock;
 pub mod depth;
+#[cfg(not(loom))]
+pub mod offline;
 #[cfg(not(loom))]
 // spawn, sockets and mach ports: not model-checked (the loom build covers the region and the realtime exchange only)
 pub mod supervisor;
