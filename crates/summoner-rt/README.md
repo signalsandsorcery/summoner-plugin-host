@@ -20,8 +20,9 @@ parameter ids). Your audio callback keeps a `ChainState` per chain and calls `Ch
 2. **Publish**: this block's input, MIDI, parameter values and transport are written into the free slot, and the
    host program is woken with one doorbell call.
 3. **Miss**: if the output is not there in time, the block is played as a short ramp to silence (or as the dry
-   input, for a chain marked as a monitor) and counted. Repeated misses open a breaker, so a stalled host program costs your callback almost
-   nothing until it recovers.
+   input, for a chain marked as a monitor) and counted. Repeated misses open a breaker, so a stalled host program costs
+   your callback almost nothing until it recovers. A monitor chain whose state is made with `ChainState::with_dry`
+   crosses to the dry input and back without a gap, and the dry input keeps its place in time.
 
 Around that exchange:
 

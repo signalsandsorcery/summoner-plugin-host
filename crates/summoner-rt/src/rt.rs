@@ -576,6 +576,14 @@ pub struct ChainState {
     chase_stats: ChaseStats,
     #[cfg(loom)]
     mutant: Mutant,
+    /// The monitor chain's dry signal, 2 channels x `dry_cap` frames (empty on every other chain), so that the dry signal
+    /// that stands in for a late block is at the wet signal's place in the programme ([`ChainState::with_dry`]).
+    dry: Box<[f32]>,
+    dry_cap: usize,
+    /// Frames written to `dry`.
+    dry_write: u64,
+    /// The dry signal's delay, in frames: the pipeline's (depth x B). It changes only while no dry signal sounds.
+    dry_delay: usize,
 }
 
 impl ChainState {
@@ -617,6 +625,10 @@ impl ChainState {
             ramp_from: [0.0; 2],
             ramp_pos: 0,
             silent: false,
+            dry: Box::default(),
+            dry_cap: 0,
+            dry_write: 0,
+            dry_delay: depth as usize * max_block,
             carry: MidiCarry::default(),
             discontinuity: false,
             sent: vec![f32::NAN.to_bits(); n_params].into_boxed_slice(),
@@ -629,6 +641,18 @@ impl ChainState {
             #[cfg(loom)]
             mutant: Mutant::None,
         }
+    }
+
+    /// Control side: this state with the monitor chain's dry line. A late block then crosses from the last emitted sample
+    /// to the dry signal, and back to the wet signal once the child has caught up, with no silence between; the dry
+    /// signal is delayed by the pipeline, so the programme keeps its place.
+    #[allow(clippy::disallowed_methods)] // control side: allocates the line
+    pub fn with_dry(mut self) -> ChainState {
+        // Depth 2's delay and one block.
+        self.dry_cap = 3 * self.max_block.max(1);
+        // Prefaulted, as the FIFO.
+        self.dry = runecraft_rt::os::prefaulted(0.0f32, 2 * self.dry_cap);
+        self
     }
 
     /// *(Test seam)* The faults the callback's first stores into the FIFO would take (0: prefaulted).
@@ -1131,8 +1155,12 @@ impl ChainState {
             }
         }
         // Output.
-        if self.silent {
+        if link.monitor && self.dry_cap > 0 && len <= self.max_block {
+            self.emit_monitor(l, rr, len, counters, v.offset == 0);
+        } else if self.silent {
             self.emit_silence(l, rr, len, link.monitor, counters, v.offset == 0);
+        } else if self.copies(len) {
+            self.copy_out(&mut l[..len], &mut rr[..len]);
         } else {
             for i in 0..len {
                 let g = self.env.gain(self.read);
@@ -1290,6 +1318,102 @@ impl ChainState {
         });
     }
 
+    /// Whether a piece is the FIFO's own samples: no fade is on, so every gain is 1.
+    #[inline]
+    fn copies(&self, len: usize) -> bool {
+        !self.env.on && len > 0 && len <= self.cap
+    }
+
+    /// A piece straight from the FIFO, at most two copies a channel (where [`Self::copies`]).
+    #[inline]
+    fn copy_out(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let (cap, len) = (self.cap, l.len());
+        let at = (self.read % cap as u64) as usize;
+        // Mutation `mutant_copy_no_wrap`: the second part comes from one frame too far.
+        let (k, w) = (len.min(cap - at), usize::from(cfg!(mutant_copy_no_wrap)));
+        for (x, base) in [(&mut *l, 0), (&mut *r, cap)] {
+            x[..k].copy_from_slice(&self.fifo[base + at..base + at + k]);
+            x[k..].copy_from_slice(&self.fifo[base + w..base + w + len - k]);
+        }
+        self.read += len as u64;
+        self.last_out = [l[len - 1], r[len - 1]];
+    }
+
+    /// The monitor chain's output, with its dry line. A function of its own: every other chain's output loop stays as
+    /// small as it is without it.
+    #[inline(never)]
+    fn emit_monitor(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        len: usize,
+        counters: &AudioCounters,
+        count: bool,
+    ) {
+        self.keep_dry(&l[..len], &r[..len]);
+        if self.silent {
+            self.dry_input(l, r, len);
+            self.emit_silence(l, r, len, true, counters, count);
+            return;
+        }
+        if self.copies(len) {
+            self.copy_out(&mut l[..len], &mut r[..len]);
+            self.dry_delay = self.depth as usize * self.max_block;
+            return;
+        }
+        // The dry signal fills what the envelope takes from the wet one: the primed gap, and both fades.
+        let at = self.dry_read(len);
+        for i in 0..len {
+            let g = self.env.gain(self.read);
+            let f = (self.read % self.cap as u64) as usize;
+            l[i] = self.fifo[f] * g;
+            r[i] = self.fifo[self.cap + f] * g;
+            if g < 1.0 {
+                let d = (at + i) % self.dry_cap;
+                l[i] += self.dry[d] * (1.0 - g);
+                r[i] += self.dry[self.dry_cap + d] * (1.0 - g);
+            }
+            self.read += 1;
+        }
+        if len > 0 {
+            self.last_out = [l[len - 1], r[len - 1]];
+        }
+        if !self.env.on {
+            self.dry_delay = self.depth as usize * self.max_block;
+        }
+    }
+
+    /// This piece's input into the dry line: at most two copies a channel.
+    #[inline]
+    fn keep_dry(&mut self, l: &[f32], r: &[f32]) {
+        let cap = self.dry_cap;
+        let at = (self.dry_write % cap as u64) as usize;
+        let k = l.len().min(cap - at);
+        for (x, base) in [(l, 0), (r, cap)] {
+            self.dry[base + at..base + at + k].copy_from_slice(&x[..k]);
+            self.dry[base..base + x.len() - k].copy_from_slice(&x[k..]);
+        }
+        self.dry_write += l.len() as u64;
+    }
+
+    /// Where in the dry line this piece's delayed input starts (after [`Self::keep_dry`] of its `len` frames).
+    #[inline]
+    fn dry_read(&self, len: usize) -> usize {
+        let cap = self.dry_cap as u64;
+        ((self.dry_write + cap - (self.dry_delay + len) as u64) % cap) as usize
+    }
+
+    /// The delayed dry signal over the piece's own input.
+    #[inline]
+    fn dry_input(&self, l: &mut [f32], r: &mut [f32], len: usize) {
+        let at = self.dry_read(len);
+        for i in 0..len {
+            let d = (at + i) % self.dry_cap;
+            l[i] = self.dry[d];
+            r[i] = self.dry[self.dry_cap + d];
+        }
+    }
+
     fn emit_silence(
         &mut self,
         l: &mut [f32],
@@ -1302,16 +1426,13 @@ impl ChainState {
         let n = self.declick.max(1);
         // mutation `mutant_monitor_silent_on_miss` silences the monitor chain's misses.
         if monitor && !cfg!(mutant_monitor_silent_on_miss) {
-            // The monitor chain passes its dry input, the offset from the last emitted sample decaying
-            // linearly to 0 over declickFrames.
-            if self.ramp_pos == 0 && len > 0 {
-                self.ramp_from = [self.ramp_from[0] - l[0], self.ramp_from[1] - r[0]];
-            }
+            // The monitor chain passes its dry signal: a cross from the last emitted sample over declickFrames, so no
+            // sample is louder than the louder of the two (an offset added to the dry signal could be).
             for i in 0..len {
                 let k = (self.ramp_pos + i as u32).min(n);
                 let w = 1.0 - k as f32 / n as f32;
-                l[i] += self.ramp_from[0] * w;
-                r[i] += self.ramp_from[1] * w;
+                l[i] = self.ramp_from[0] * w + l[i] * (1.0 - w);
+                r[i] = self.ramp_from[1] * w + r[i] * (1.0 - w);
             }
             if count {
                 bump(&counters.dry_passed, 1);
