@@ -2812,7 +2812,22 @@ impl Supervisor {
         drop(send);
         let process = Arc::new(process);
         let pid = process.pid();
-        let (ours, rsock) = ours.bind(&*process)?;
+        let (ours, rsock) = match ours.bind(&*process) {
+            Ok(ends) => ends,
+            Err(e) => {
+                // Windows: a child that refuses its argv ends before it connects, so no reaper of ours saw it.
+                let ended = process.wait(Some(std::time::Instant::now()));
+                if USAGE_EXIT_TERMINAL
+                    && !cfg!(mutant_unconnected_usage_is_crash)
+                    && let Ok(Some(st)) = ended
+                    && st == runecraft_ipc::process::ChildExit::Exited(EXIT_USAGE)
+                {
+                    self.unconnected_usage_exit(pid, st);
+                    return Ok(());
+                }
+                return Err(e);
+            }
+        };
         self.incarnation += 1;
         let inc = self.incarnation;
         let (page, page_fd) = ChildPage::create()?;
@@ -5002,20 +5017,36 @@ impl Supervisor {
         if c.dead {
             return;
         }
+        self.tell_usage_exit(c.pid, c.incarnation);
+        self.death_as(DownReason::Usage, Blame::None, Respawn::Never);
+    }
+
+    /// [`Supervisor::usage_exit`] of a child that never connected (Windows): the same end, with no child to take down.
+    fn unconnected_usage_exit(&mut self, pid: u32, st: runecraft_ipc::process::ChildExit) {
+        self.tell_usage_exit(pid, self.incarnation + 1);
+        let exhausted = self.after_death_state(Respawn::Never);
+        self.all_chains_down(DownReason::Usage);
+        if exhausted {
+            self.terminal(DownReason::Usage);
+        }
+        self.emit(Event::ChildExited {
+            pid,
+            status: format!("{st}"),
+        });
+    }
+
+    fn tell_usage_exit(&self, pid: u32, incarnation: u64) {
         self.counters
             .child_usage_exits
             .fetch_add(1, Ordering::Relaxed);
         let stderr_tag = self.cfg.names.stderr;
         runecraft_rt::safe_eprintln!(
-            "{stderr_tag}: ENGINE-SIDE ERROR: the plugin-host child (pid {}, incarnation {}) exited {EXIT_USAGE} (a usage \
-             error) before its hello: the host started it with an argv it refuses ({:?} {:?}). No plugin is blamed and \
-             it is not respawned: every chain stays silent until plugin.restartHost or a reopen.",
-            c.pid,
-            c.incarnation,
+            "{stderr_tag}: ENGINE-SIDE ERROR: the plugin-host child (pid {pid}, incarnation {incarnation}) exited \
+             {EXIT_USAGE} (a usage error) before its hello: the host started it with an argv it refuses ({:?} {:?}). No \
+             plugin is blamed and it is not respawned: every chain stays silent until plugin.restartHost or a reopen.",
             self.cfg.program,
             spawn_args(&self.cfg),
         );
-        self.death_as(DownReason::Usage, Blame::None, Respawn::Never);
     }
 
     /// The child exited [`EXIT_PAIR_MISMATCH`] before its verified `hello`: one loud error, no blame, no respawn
@@ -5594,14 +5625,7 @@ impl Supervisor {
         self.restart_reason = Some(reason);
         // A death re-loads every chain at the respawn anyway: no reload waits on this child's reads.
         self.reloads.clear();
-        let keys: Vec<u64> = self.chains.keys().copied().collect();
-        for k in keys {
-            let ch = self.chains.get_mut(&k).expect("present");
-            ch.down = true;
-            ch.ready = false;
-            ch.loaded = false;
-            self.emit(Event::ChainDown { key: k, reason });
-        }
+        self.all_chains_down(reason);
         // the dead incarnation's page leaves the sum with its chains.
         self.page_wired = (0, 0);
         self.publish_wired();
@@ -5620,6 +5644,18 @@ impl Supervisor {
         };
         if exhausted {
             self.terminal(reason);
+        }
+    }
+
+    /// Every chain marked down and told, for one reason.
+    fn all_chains_down(&mut self, reason: DownReason) {
+        let keys: Vec<u64> = self.chains.keys().copied().collect();
+        for k in keys {
+            let ch = self.chains.get_mut(&k).expect("present");
+            ch.down = true;
+            ch.ready = false;
+            ch.loaded = false;
+            self.emit(Event::ChainDown { key: k, reason });
         }
     }
 
