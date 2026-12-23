@@ -150,6 +150,7 @@ impl core::clone::Clone for summoner_proto::layout::Section
 impl core::clone::Clone for summoner_proto::plugin::AuClass
 impl core::clone::Clone for summoner_proto::plugin::FakeRef
 impl core::clone::Clone for summoner_proto::plugin::PluginFormat
+impl core::clone::Clone for summoner_proto::plugin::PluginKey
 impl core::clone::Clone for summoner_proto::plugin::PluginRef
 impl core::clone::Clone for summoner_proto::plugin::ScanClass
 impl core::clone::Clone for summoner_proto::plugin::ScanSource
@@ -178,6 +179,7 @@ impl core::clone::TrivialClone for summoner_proto::layout::Geometry
 impl core::clone::TrivialClone for summoner_proto::layout::Kind
 impl core::clone::TrivialClone for summoner_proto::layout::Section
 impl core::clone::TrivialClone for summoner_proto::plugin::PluginFormat
+impl core::clone::TrivialClone for summoner_proto::plugin::PluginKey
 impl core::clone::TrivialClone for summoner_proto::plugin::ScanSource
 impl core::clone::TrivialClone for summoner_proto::state_blob::Checked
 impl core::clone::TrivialClone for summoner_proto::state_blob::Format
@@ -225,6 +227,7 @@ impl core::cmp::Eq for summoner_proto::layout::Kind
 impl core::cmp::Eq for summoner_proto::plugin::AuClass
 impl core::cmp::Eq for summoner_proto::plugin::FakeRef
 impl core::cmp::Eq for summoner_proto::plugin::PluginFormat
+impl core::cmp::Eq for summoner_proto::plugin::PluginKey
 impl core::cmp::Eq for summoner_proto::plugin::PluginRef
 impl core::cmp::Eq for summoner_proto::plugin::ScanClass
 impl core::cmp::Eq for summoner_proto::plugin::ScanSource
@@ -233,6 +236,7 @@ impl core::cmp::Eq for summoner_proto::state_blob::Checked
 impl core::cmp::Eq for summoner_proto::state_blob::Format
 impl core::cmp::Eq for summoner_proto::state_blob::Refusal
 impl core::cmp::Ord for summoner_proto::plugin::PluginFormat
+impl core::cmp::Ord for summoner_proto::plugin::PluginKey
 impl core::cmp::PartialEq for summoner_proto::codec::Applied
 impl core::cmp::PartialEq for summoner_proto::codec::AppliedKind
 impl core::cmp::PartialEq for summoner_proto::codec::ChainLoad
@@ -305,6 +309,7 @@ impl core::cmp::PartialEq for summoner_proto::layout::Kind
 impl core::cmp::PartialEq for summoner_proto::plugin::AuClass
 impl core::cmp::PartialEq for summoner_proto::plugin::FakeRef
 impl core::cmp::PartialEq for summoner_proto::plugin::PluginFormat
+impl core::cmp::PartialEq for summoner_proto::plugin::PluginKey
 impl core::cmp::PartialEq for summoner_proto::plugin::PluginRef
 impl core::cmp::PartialEq for summoner_proto::plugin::ScanClass
 impl core::cmp::PartialEq for summoner_proto::plugin::ScanSource
@@ -313,6 +318,7 @@ impl core::cmp::PartialEq for summoner_proto::state_blob::Checked
 impl core::cmp::PartialEq for summoner_proto::state_blob::Format
 impl core::cmp::PartialEq for summoner_proto::state_blob::Refusal
 impl core::cmp::PartialOrd for summoner_proto::plugin::PluginFormat
+impl core::cmp::PartialOrd for summoner_proto::plugin::PluginKey
 impl core::default::Default for summoner_proto::codec::Applied
 impl core::default::Default for summoner_proto::codec::ChainLoad
 impl core::default::Default for summoner_proto::codec::ChainLoaded
@@ -426,6 +432,7 @@ impl core::fmt::Debug for summoner_proto::layout::Section
 impl core::fmt::Debug for summoner_proto::plugin::AuClass
 impl core::fmt::Debug for summoner_proto::plugin::FakeRef
 impl core::fmt::Debug for summoner_proto::plugin::PluginFormat
+impl core::fmt::Debug for summoner_proto::plugin::PluginKey
 impl core::fmt::Debug for summoner_proto::plugin::PluginRef
 impl core::fmt::Debug for summoner_proto::plugin::ScanClass
 impl core::fmt::Debug for summoner_proto::plugin::ScanSource
@@ -442,6 +449,7 @@ impl core::hash::Hash for summoner_proto::codec::ScanFormat
 impl core::hash::Hash for summoner_proto::codec::TimeoutKind
 impl core::hash::Hash for summoner_proto::layout::Geometry
 impl core::hash::Hash for summoner_proto::plugin::PluginFormat
+impl core::hash::Hash for summoner_proto::plugin::PluginKey
 impl core::hash::Hash for summoner_proto::state_blob::Format
 impl core::marker::Copy for summoner_proto::codec::Applied
 impl core::marker::Copy for summoner_proto::codec::AppliedKind
@@ -464,6 +472,7 @@ impl core::marker::Copy for summoner_proto::layout::Geometry
 impl core::marker::Copy for summoner_proto::layout::Kind
 impl core::marker::Copy for summoner_proto::layout::Section
 impl core::marker::Copy for summoner_proto::plugin::PluginFormat
+impl core::marker::Copy for summoner_proto::plugin::PluginKey
 impl core::marker::Copy for summoner_proto::plugin::ScanSource
 impl core::marker::Copy for summoner_proto::state_blob::Checked
 impl core::marker::Copy for summoner_proto::state_blob::Format
@@ -543,6 +552,7 @@ impl core::marker::Send for summoner_proto::layout::Section
 impl core::marker::Send for summoner_proto::plugin::AuClass
 impl core::marker::Send for summoner_proto::plugin::FakeRef
 impl core::marker::Send for summoner_proto::plugin::PluginFormat
+impl core::marker::Send for summoner_proto::plugin::PluginKey
 impl core::marker::Send for summoner_proto::plugin::PluginRef
 impl core::marker::Send for summoner_proto::plugin::ScanClass
 impl core::marker::Send for summoner_proto::plugin::ScanSource
@@ -625,6 +635,7 @@ impl core::marker::Sync for summoner_proto::layout::Section
 impl core::marker::Sync for summoner_proto::plugin::AuClass
 impl core::marker::Sync for summoner_proto::plugin::FakeRef
 impl core::marker::Sync for summoner_proto::plugin::PluginFormat
+impl core::marker::Sync for summoner_proto::plugin::PluginKey
 impl core::marker::Sync for summoner_proto::plugin::PluginRef
 impl core::marker::Sync for summoner_proto::plugin::ScanClass
 impl core::marker::Sync for summoner_proto::plugin::ScanSource
@@ -964,6 +975,7 @@ pub enum summoner_proto::codec::ScannedLine
 pub enum summoner_proto::codec::form_b::ScannedFrame
 pub enum summoner_proto::codec::form_b::ScannedLine
 pub enum summoner_proto::layout::Kind
+pub enum summoner_proto::plugin::PluginKey
 pub field summoner_proto::codec::Applied::component: bool
 pub field summoner_proto::codec::Applied::controller: bool
 pub field summoner_proto::codec::ChainLoad::ch_in: u32
@@ -1237,6 +1249,8 @@ pub field summoner_proto::plugin::AuClass::inputs: core::option::Option<u32>
 pub field summoner_proto::plugin::AuClass::outputs: core::option::Option<u32>
 pub field summoner_proto::plugin::AuClass::path: alloc::string::String
 pub field summoner_proto::plugin::AuClass::refused: core::option::Option<alloc::string::String>
+pub field summoner_proto::plugin::PluginKey::Au::codes: [u32; 3]
+pub field summoner_proto::plugin::PluginKey::Vst3::class_id: [u8; 16]
 pub field summoner_proto::plugin::Vst3Class::bundle_mtime_ms: i64
 pub field summoner_proto::plugin::Vst3Class::categories: alloc::vec::Vec<alloc::string::String>
 pub field summoner_proto::plugin::Vst3Class::category: alloc::string::String
@@ -1401,6 +1415,8 @@ pub fn summoner_proto::layout::GeometryError::bound(&self) -> &'static str
 pub fn summoner_proto::layout::Kind::width(self) -> usize
 pub fn summoner_proto::layout::op_name(op: u32) -> &'static str
 pub fn summoner_proto::plugin::FakeRef::knobs(&self) -> &serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub fn summoner_proto::plugin::PluginKey::parse(text: &str) -> core::result::Result<summoner_proto::plugin::PluginKey, alloc::string::String>
+pub fn summoner_proto::plugin::PluginKey::to_text(&self) -> alloc::string::String
 pub fn summoner_proto::plugin::PluginRef::au(path: impl core::convert::AsRef<std::path::Path>, au_codes: impl core::convert::Into<alloc::string::String>, name: impl core::convert::Into<alloc::string::String>) -> core::result::Result<summoner_proto::plugin::PluginRef, summoner_proto::codec::ProtoError>
 pub fn summoner_proto::plugin::PluginRef::au_codes(&self) -> core::option::Option<&str>
 pub fn summoner_proto::plugin::PluginRef::bundle_path(&self) -> core::option::Option<&std::path::Path>
@@ -1416,6 +1432,7 @@ pub fn summoner_proto::plugin::ScanClass::au_codes(&self) -> core::option::Optio
 pub fn summoner_proto::plugin::ScanClass::bundle_path(&self) -> &std::path::Path
 pub fn summoner_proto::plugin::ScanClass::name(&self) -> &str
 pub fn summoner_proto::plugin::ScanClass::path(&self) -> &str
+pub fn summoner_proto::plugin::au_code_bytes(codes: [u32; 3]) -> core::result::Result<(), alloc::string::String>
 pub fn summoner_proto::plugin::bundle_text(p: &std::path::Path) -> core::result::Result<&str, summoner_proto::codec::ProtoError>
 pub fn summoner_proto::plugin::check_au_code_values(codes: [u32; 3]) -> core::result::Result<(), summoner_proto::codec::ProtoError>
 pub fn summoner_proto::plugin::unknown_scan_class_fields() -> u64
@@ -1610,6 +1627,8 @@ pub variant summoner_proto::layout::Kind::U32
 pub variant summoner_proto::layout::Kind::U64
 pub variant summoner_proto::plugin::PluginFormat::Au
 pub variant summoner_proto::plugin::PluginFormat::Vst3
+pub variant summoner_proto::plugin::PluginKey::Au {}
+pub variant summoner_proto::plugin::PluginKey::Vst3 {}
 pub variant summoner_proto::plugin::ScanClass::Au(summoner_proto::plugin::AuClass)
 pub variant summoner_proto::plugin::ScanClass::Vst3(summoner_proto::plugin::Vst3Class)
 pub variant summoner_proto::plugin::ScanSource::Factory

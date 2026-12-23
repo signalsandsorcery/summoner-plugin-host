@@ -7,16 +7,22 @@
 #[non_exhaustive] pub struct summoner_scan::scan::ScanCounters
 #[non_exhaustive] pub struct summoner_scan::scan::ScanReport
 impl core::clone::Clone for summoner_scan::Error
+impl core::clone::Clone for summoner_scan::class_facts::ClassFacts
+impl core::clone::Clone for summoner_scan::class_facts::NotAPlugin
 impl core::clone::Clone for summoner_scan::scan::Captured
 impl core::clone::Clone for summoner_scan::scan::Fault
 impl core::clone::Clone for summoner_scan::scan::OverBudget
 impl core::clone::Clone for summoner_scan::scan::ScanConfig
 impl core::clone::TrivialClone for summoner_scan::scan::OverBudget
 impl core::cmp::Eq for summoner_scan::Error
+impl core::cmp::Eq for summoner_scan::class_facts::ClassFacts
+impl core::cmp::Eq for summoner_scan::class_facts::NotAPlugin
 impl core::cmp::Eq for summoner_scan::scan::Captured
 impl core::cmp::Eq for summoner_scan::scan::Fault
 impl core::cmp::Eq for summoner_scan::scan::OverBudget
 impl core::cmp::PartialEq for summoner_scan::Error
+impl core::cmp::PartialEq for summoner_scan::class_facts::ClassFacts
+impl core::cmp::PartialEq for summoner_scan::class_facts::NotAPlugin
 impl core::cmp::PartialEq for summoner_scan::scan::Captured
 impl core::cmp::PartialEq for summoner_scan::scan::Fault
 impl core::cmp::PartialEq for summoner_scan::scan::OverBudget
@@ -25,6 +31,8 @@ impl core::default::Default for summoner_scan::scan::Captured
 impl core::default::Default for summoner_scan::scan::ScanCounters
 impl core::error::Error for summoner_scan::Error
 impl core::fmt::Debug for summoner_scan::Error
+impl core::fmt::Debug for summoner_scan::class_facts::ClassFacts
+impl core::fmt::Debug for summoner_scan::class_facts::NotAPlugin
 impl core::fmt::Debug for summoner_scan::scan::Captured
 impl core::fmt::Debug for summoner_scan::scan::Fault
 impl core::fmt::Debug for summoner_scan::scan::OverBudget
@@ -34,6 +42,8 @@ impl core::fmt::Debug for summoner_scan::scan::ScanReport
 impl core::fmt::Display for summoner_scan::Error
 impl core::marker::Copy for summoner_scan::scan::OverBudget
 impl core::marker::Send for summoner_scan::Error
+impl core::marker::Send for summoner_scan::class_facts::ClassFacts
+impl core::marker::Send for summoner_scan::class_facts::NotAPlugin
 impl core::marker::Send for summoner_scan::scan::Bounded
 impl core::marker::Send for summoner_scan::scan::Captured
 impl core::marker::Send for summoner_scan::scan::Fault
@@ -43,6 +53,8 @@ impl core::marker::Send for summoner_scan::scan::ScanCounters
 impl core::marker::Send for summoner_scan::scan::ScanReport
 impl core::marker::Send for summoner_scan::scan::ScanSupervisor
 impl core::marker::Sync for summoner_scan::Error
+impl core::marker::Sync for summoner_scan::class_facts::ClassFacts
+impl core::marker::Sync for summoner_scan::class_facts::NotAPlugin
 impl core::marker::Sync for summoner_scan::scan::Bounded
 impl core::marker::Sync for summoner_scan::scan::Captured
 impl core::marker::Sync for summoner_scan::scan::Fault
@@ -80,6 +92,16 @@ pub const summoner_scan::scan::STEP: core::time::Duration = _
 pub const summoner_scan::scan::STEP_AU: core::time::Duration = _
 pub const summoner_scan::scan::STEP_MAX: core::time::Duration = _
 pub const summoner_scan::scan::TREE_POLL: core::time::Duration = _
+pub enum summoner_scan::class_facts::NotAPlugin
+pub field summoner_scan::class_facts::ClassFacts::category: alloc::string::String
+pub field summoner_scan::class_facts::ClassFacts::inputs: core::option::Option<u32>
+pub field summoner_scan::class_facts::ClassFacts::is_instrument: bool
+pub field summoner_scan::class_facts::ClassFacts::key: summoner_proto::plugin::PluginKey
+pub field summoner_scan::class_facts::ClassFacts::name: alloc::string::String
+pub field summoner_scan::class_facts::ClassFacts::outputs: core::option::Option<u32>
+pub field summoner_scan::class_facts::ClassFacts::path: alloc::string::String
+pub field summoner_scan::class_facts::ClassFacts::vendor: alloc::string::String
+pub field summoner_scan::class_facts::ClassFacts::version: alloc::string::String
 pub field summoner_scan::scan::Captured::bytes: alloc::vec::Vec<u8>
 pub field summoner_scan::scan::Captured::cut: bool
 pub field summoner_scan::scan::Captured::open: bool
@@ -150,6 +172,7 @@ pub field summoner_scan::scan::ScanReport::stderr: summoner_scan::scan::Captured
 pub field summoner_scan::scan::ScanReport::sweep: core::option::Option<core::result::Result<(), runecraft_ipc::process::GroupKillError>>
 pub field summoner_scan::scan::ScanReport::we_sent: bool
 pub fn summoner_scan::Error::as_str(&self) -> &str
+pub fn summoner_scan::class_facts::class_facts(class: &summoner_proto::plugin::ScanClass) -> core::result::Result<summoner_scan::class_facts::ClassFacts, summoner_scan::class_facts::NotAPlugin>
 pub fn summoner_scan::scan::Bounded::finish(self, open: bool) -> summoner_scan::scan::Captured
 pub fn summoner_scan::scan::Bounded::new(cap: usize, head: usize) -> summoner_scan::scan::Bounded
 pub fn summoner_scan::scan::Bounded::push(&mut self, data: &[u8])
@@ -177,12 +200,19 @@ pub fn summoner_scan::scan::judge(fault: core::option::Option<summoner_scan::sca
 pub fn summoner_scan::scan::marker(cut: u64) -> alloc::string::String
 pub fn summoner_scan::scan::read_crash_log(dir: &std::path::Path, pid: u32) -> core::option::Option<summoner_scan::scan::Captured>
 pub fn summoner_scan::scan::spawn_stderr_reader(src: std::io::pipe::PipeReader, reaped: alloc::rcs::arc::Arc<core::sync::atomic::AtomicBool>, thread_word: &str) -> core::io::error::Result<std::thread::join_handle::JoinHandle<summoner_scan::scan::Captured>>
+pub mod summoner_scan::class_facts
 pub mod summoner_scan::scan
 pub struct summoner_scan::Error(_);
+pub struct summoner_scan::class_facts::ClassFacts
 pub struct summoner_scan::scan::Bounded {private fields}
 pub struct summoner_scan::scan::ScanConfig {private fields}
 pub struct summoner_scan::scan::ScanSupervisor {private fields}
 pub trait summoner_scan::scan::Pedal
+pub variant summoner_scan::class_facts::NotAPlugin::BadKey(alloc::string::String)
+pub variant summoner_scan::class_facts::NotAPlugin::NoName
+pub variant summoner_scan::class_facts::NotAPlugin::NotCreated
+pub variant summoner_scan::class_facts::NotAPlugin::OtherCategory
+pub variant summoner_scan::class_facts::NotAPlugin::Refused(alloc::string::String)
 pub variant summoner_scan::scan::ScanEnd::EngineFault {}
 pub variant summoner_scan::scan::ScanEnd::HostFault {}
 pub variant summoner_scan::scan::ScanEnd::NotRun {}
