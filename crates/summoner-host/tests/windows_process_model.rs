@@ -13,6 +13,8 @@
 //! - A `chain.load` with another number of objects fails `pairMismatch`; one without `fanSlot` fails
 //!   `fan_slot_missing` (mutation `--cfg mutant_fan_slot_optional` fails that one); a whole one loads; and no refusal
 //!   leaves a handle behind (the child's handle count before and after).
+//! - A chain's thread runs in the system's audio class, by the system's own account; `--no-tc` leaves it at the normal
+//!   priority (mutation `--cfg mutant_chain_role_unasked` fails it).
 //! - The host application killed, the host dies with it (its job).
 #![cfg(windows)]
 
@@ -521,6 +523,59 @@ fn chain_load_refusals_fail_the_load_and_leave_no_handle_behind() {
     assert!(reasons[1].starts_with("fan_slot_missing"), "{reasons:?}");
     drop(r);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The base priorities of the process's threads, highest first, as the system lists them.
+fn thread_priorities(pid: u32) -> Vec<i32> {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    // SAFETY: a snapshot of the system's threads; the handle is owned below.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    assert!(!snap.is_null() && snap as isize != -1);
+    // SAFETY: a live handle nobody else owns.
+    let snap = unsafe { OwnedHandle::from_raw_handle(snap) };
+    // SAFETY: plain integers, for which zero is a value.
+    let mut e: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    e.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+    let mut out = Vec::new();
+    // SAFETY: a live snapshot and an entry of the size it names.
+    let mut more = unsafe { Thread32First(snap.as_raw_handle(), &mut e) } != 0;
+    while more {
+        if e.th32OwnerProcessID == pid {
+            out.push(e.tpBasePri);
+        }
+        // SAFETY: as above.
+        more = unsafe { Thread32Next(snap.as_raw_handle(), &mut e) } != 0;
+    }
+    out.sort_unstable_by(|a, b| b.cmp(a));
+    out
+}
+
+/// The system's realtime range starts here; every ordinary thread is below it.
+const REALTIME_FROM: i32 = 16;
+
+#[test]
+fn a_chains_thread_runs_in_the_systems_audio_class() {
+    for (args, wanted) in [(vec![], 2), (vec!["--no-tc".into()], 0)] {
+        let mut r = Raw::up_with(Raw::spawn_with(&args, &[]));
+        let pid = r.child.pid();
+        assert!(
+            thread_priorities(pid).iter().all(|p| *p < REALTIME_FROM),
+            "no chain yet: {:?}",
+            thread_priorities(pid)
+        );
+        assert!(r.load(10, 1, None, Some(0)).ok);
+        assert!(r.load(11, 2, None, Some(1)).ok);
+        let audio = |v: &[i32]| v.iter().filter(|p| **p >= REALTIME_FROM).count();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut now = thread_priorities(pid);
+        while audio(&now) != wanted && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+            now = thread_priorities(pid);
+        }
+        assert_eq!(audio(&now), wanted, "{args:?}: {now:?}");
+    }
 }
 
 /// The host application as a process of its own (this test binary re-run): it spawns a host, prints its pid, and

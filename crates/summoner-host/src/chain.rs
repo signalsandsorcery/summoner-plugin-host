@@ -758,6 +758,9 @@ fn run(c: &Chain, mut s: Scratch) -> Vec<u64> {
 }
 
 fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
+    // Windows: the deadline role this thread holds until the loop returns.
+    #[cfg(windows)]
+    let mut _role = None;
     if c.render {
         // The QoS table: render sets run user-initiated, never under a time constraint.
         runecraft_rt::os::set_thread_qos_user_initiated();
@@ -768,7 +771,25 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
             Duration::from_secs_f64(c.geo.max_frames as f64 / c.rate)
         };
         if !period.is_zero() {
+            #[cfg(not(windows))]
             runecraft_ipc::bridge::set_time_constraint(period, period / 2, period);
+            // Windows has no such policy (the call above does nothing there): its deadline class is one the thread
+            // holds and gives back. A refusal is said and the chain plays at the normal priority. Mutation
+            // `mutant_chain_role_unasked` (the class never asked for) fails tests/windows_process_model.rs.
+            #[cfg(windows)]
+            if !cfg!(mutant_chain_role_unasked) {
+                match runecraft_rt::os::promote_current(runecraft_rt::os::ThreadClass::Realtime {
+                    period,
+                    computation: period / 2,
+                    constraint: period,
+                }) {
+                    Ok(role) => _role = Some(role),
+                    Err(e) => eprintln!(
+                        "[summoner-host] chain {}: no audio priority from the system ({e:?}); it runs at the normal one",
+                        c.key
+                    ),
+                }
+            }
         }
     }
     let r = &c.region;
