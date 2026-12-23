@@ -56,9 +56,17 @@ fn a_ref_s_knobs_configure_the_double() {
             .sustain
     );
     // Not the test double: a vst3 or au ref.
-    let v: PluginRef = serde_json::from_str(
-        r#"{"format":"vst3","path":"/x/a.vst3","classId":"5341534c4c4142010000005000000000","name":"a"}"#,
-    )
+    let path = if cfg!(windows) {
+        "C:/x/a.vst3"
+    } else {
+        "/x/a.vst3"
+    };
+    let v: PluginRef = serde_json::from_value(serde_json::json!({
+        "format": "vst3",
+        "path": path,
+        "classId": "5341534c4c4142010000005000000000",
+        "name": "a",
+    }))
     .unwrap();
     assert!(Config::from_ref(&v, 0).is_none());
 }
