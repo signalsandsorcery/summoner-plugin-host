@@ -1391,8 +1391,8 @@ mod prefault_tests {
     ///
     /// Every buffer of the chain's working set lies in the host application's arena, storing into it takes no page
     /// fault, and pushing into the `--stats` capacity faults nothing. The control: a fresh, untouched heap buffer of
-    /// the same size faults (else the instrument, `runecraft_rt::os::faults_storing`, proves nothing). The fault
-    /// counter is process-wide and other tests run in parallel, so the bound is a fraction of the pages, not zero.
+    /// the same size faults (else the instrument, `runecraft_rt::os::faults_storing`, proves nothing). The bound is a
+    /// fraction of the pages, not zero: the process's own background work may fault.
     ///
     /// Wiring follows the limit. Unlimited: every buffer is in a wired chunk or large region (`RtArena::contains`
     /// says `Some(true)`). On Linux, which holds `mlock` to the limit, a limit below the scratch buffers' own bytes
@@ -1477,41 +1477,57 @@ mod prefault_tests {
         unwired
     }
 
+    /// The fault counter is the whole process's, and tests that run beside this one fault too. So test `name` runs
+    /// itself again, alone in a child process with `var` set, and that run must pass. Returns whether this is the
+    /// child.
+    fn alone(name: &str, var: &str) -> bool {
+        if std::env::var_os(var).is_some() {
+            return true;
+        }
+        let name = format!("chain::prefault_tests::{name}");
+        let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", &name, "--test-threads", "1", "--nocapture"])
+            .env(var, "1")
+            .output()
+            .expect("the child test");
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "the child failed:\n{all}");
+        assert!(
+            all.contains("test result: ok. 1 passed"),
+            "the child did not run the test:\n{all}"
+        );
+        false
+    }
+
     /// The working set under this process's own memlock limit, whatever it is.
     #[test]
     fn the_chain_scratch_is_wired_arena_memory() {
+        if !alone(
+            "the_chain_scratch_is_wired_arena_memory",
+            "SUMMONER_TEST_ARENA_CHILD",
+        ) {
+            return;
+        }
         let limit = runecraft_rt::os::memlock_limit()
             .expect("getrlimit(RLIMIT_MEMLOCK)")
             .soft;
         exercise(limit);
     }
 
-    /// The degraded mode, on every Linux host: this test runs itself again as a child process that lowers its own
-    /// soft `RLIMIT_MEMLOCK` (no privilege needed) to half of one scratch buffer before the arena maps anything, so
-    /// no buffer can be wired. Each must then be unwired, counted and prefaulted ([`exercise`]'s checks). The parent
-    /// requires the child's own run of exactly this test to pass.
+    /// The degraded mode, on every Linux host: the child process lowers its own soft `RLIMIT_MEMLOCK` (no privilege
+    /// needed) to half of one scratch buffer before the arena maps anything, so no buffer can be wired. Each must then
+    /// be unwired, counted and prefaulted ([`exercise`]'s checks).
     #[cfg(target_os = "linux")]
     #[test]
     fn below_the_memlock_limit_the_scratch_is_unwired_counted_and_prefaulted() {
-        const CHILD: &str = "SUMMONER_TEST_ARENA_MEMLOCK_CHILD";
-        const NAME: &str = "chain::prefault_tests::below_the_memlock_limit_the_scratch_is_unwired_counted_and_prefaulted";
-        if std::env::var_os(CHILD).is_none() {
-            let out =
-                std::process::Command::new(std::env::current_exe().expect("this test binary"))
-                    .args(["--exact", NAME, "--test-threads", "1", "--nocapture"])
-                    .env(CHILD, "1")
-                    .output()
-                    .expect("the child test");
-            let all = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            assert!(out.status.success(), "the child failed:\n{all}");
-            assert!(
-                all.contains("test result: ok. 1 passed"),
-                "the child did not run the test:\n{all}"
-            );
+        if !alone(
+            "below_the_memlock_limit_the_scratch_is_unwired_counted_and_prefaulted",
+            "SUMMONER_TEST_ARENA_MEMLOCK_CHILD",
+        ) {
             return;
         }
         let limit = ((1u64 << 20) * 4) / 2;

@@ -1812,6 +1812,9 @@ fn a_fresh_prepare_preserves_the_render_sequence_and_rejects_the_previous_pass()
 /// Mutation `mutant_render_deaf_until_the_poll`: the renders differ.
 #[test]
 fn a_real_plugins_change_falls_on_the_same_frame_in_every_render() {
+    if lab_plugins::absent("a_real_plugins_change_falls_on_the_same_frame_in_every_render") {
+        return;
+    }
     use std::sync::atomic::Ordering;
     use summoner_proto::codec::RenderVerdict;
     let bundle = lab_plugins::dir().join("vst3/summoner-lab-moves.vst3");
@@ -1879,6 +1882,9 @@ fn a_real_plugins_change_falls_on_the_same_frame_in_every_render() {
 /// Mutations: `mutant_every_flag_holds_a_render` (values hold it too), `mutant_render_waits_for_the_tick` (no looks).
 #[test]
 fn a_plugin_that_nags_in_every_block_does_not_slow_a_render() {
+    if lab_plugins::absent("a_plugin_that_nags_in_every_block_does_not_slow_a_render") {
+        return;
+    }
     use summoner_proto::codec::Role;
     let bundle = lab_plugins::dir().join("vst3/summoner-lab-moves.vst3");
     let mut cid = hostile_cid();
