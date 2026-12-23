@@ -592,6 +592,7 @@ pub fn summoner::supervisor::ControlCounters::state_apply_failures(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::state_empty_sets(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::state_format_refused(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::state_partial_sets(&self) -> u64
+pub fn summoner::supervisor::ControlCounters::state_polls_unanswered(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::state_stale(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::state_stale_now(&self) -> u32
 pub fn summoner::supervisor::ControlCounters::take_give_ups(&self) -> u64
