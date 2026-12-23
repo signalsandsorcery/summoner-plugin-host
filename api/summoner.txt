@@ -281,6 +281,10 @@ pub field summoner::supervisor::Command::FinalizeRender::pass: summoner_proto::c
 pub field summoner::supervisor::Command::FinalizeRender::reply: std::sync::mpsc::SyncSender<core::result::Result<summoner_proto::codec::RenderVerdict, summoner::supervisor::FinalizeError>>
 pub field summoner::supervisor::Command::GetState::key: u64
 pub field summoner::supervisor::Command::GetState::slot: u32
+pub field summoner::supervisor::Command::KeepState::blob: alloc::rcs::arc::Arc<[u8]>
+pub field summoner::supervisor::Command::KeepState::incarnation: u64
+pub field summoner::supervisor::Command::KeepState::key: u64
+pub field summoner::supervisor::Command::KeepState::slot: u32
 pub field summoner::supervisor::Command::Load::key: u64
 pub field summoner::supervisor::Command::Load::spec: summoner::supervisor::ChainSpec
 pub field summoner::supervisor::Command::Load::states: alloc::vec::Vec<summoner::supervisor::SlotState>
@@ -640,6 +644,7 @@ pub variant summoner::supervisor::Command::EditorClose {}
 pub variant summoner::supervisor::Command::EditorOpen {}
 pub variant summoner::supervisor::Command::FinalizeRender {}
 pub variant summoner::supervisor::Command::GetState {}
+pub variant summoner::supervisor::Command::KeepState {}
 pub variant summoner::supervisor::Command::Load {}
 pub variant summoner::supervisor::Command::ParamList {}
 pub variant summoner::supervisor::Command::ParamSet {}

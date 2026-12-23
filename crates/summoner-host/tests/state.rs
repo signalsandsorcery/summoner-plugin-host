@@ -130,6 +130,42 @@ fn a_vst3_component_chunk_round_trips_as_sasp_through_the_core_and_plays() {
     rig.recorder_clean_for("summoner-lab-gain.vst3");
 }
 
+/// A state the application read and stored ([`Command::KeepState`]) is what the next child loads and plays, not the
+/// older one the slot was last sent. The child it was read from is sent nothing.
+#[test]
+fn a_kept_state_is_what_the_next_child_loads_and_plays() {
+    if lab_plugins::absent("a_kept_state_is_what_the_next_child_loads_and_plays") {
+        return;
+    }
+    let mut rig = Rig::start("state-kept");
+    let link = load_gain(&mut rig);
+    let older = vst3_blob(Some(&gain_chunk(0.25)), None);
+    assert_eq!(set(&mut rig, 1, older), (true, None));
+    plays_at(&link, 0.25);
+    rig.send(Command::KeepState {
+        key: KEY,
+        slot: 0,
+        incarnation: 1,
+        blob: Arc::from(vst3_blob(Some(&gain_chunk(0.75)), None)),
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    plays_at(&link, 0.25);
+    rig.send(Command::RestartHost);
+    let Event::ChainReady { link, .. } = rig.wait(|e| {
+        matches!(
+            e,
+            Event::ChainReady {
+                key: KEY,
+                incarnation: 2,
+                ..
+            }
+        )
+    }) else {
+        unreachable!()
+    };
+    plays_at(&link, 0.75);
+}
+
 /// The partial-set record: the component applies (the audio moves to 0.5, the proof the plugin
 /// changed), then the controller refuses its chunk (every lab VST3 controller refuses one that is not its own 12-byte
 /// "SASC" form, lab_vst3.cpp). The receipt is ok: false WITH `applied {component: true, controller: false}`, never a

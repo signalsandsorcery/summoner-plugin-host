@@ -22,6 +22,9 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   without it. So one song exports to the same bytes every time, and a change in a render's last blocks no longer refuses it.
   Only a flag that can move the latency holds a render (`kLatencyChanged`, `kReloadComponent`, `kIoChanged`): a plug-in
   that tells of new values in every block costs an export nothing.
+- `summoner::supervisor::Command::KeepState`: the application tells the supervisor which state it read from a live slot
+  and stored. A host program that starts after a crash loads that state. Without it the plugin came back with the
+  state it was last sent, so settings changed and saved since were lost.
 
 ## 0.4.3
 

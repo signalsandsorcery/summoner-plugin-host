@@ -898,6 +898,19 @@ pub enum Command {
         /// The state to apply.
         state: SlotState,
     },
+    /// The application stored a state it read from the live slot: from now on a respawn loads the slot with these
+    /// bytes, not with the older ones it was last sent. Nothing goes to a child that still holds them; the child
+    /// of a later incarnation than the read's was loaded with the older bytes, so it is sent them.
+    KeepState {
+        /// The chain's key.
+        key: u64,
+        /// The slot, in chain order.
+        slot: u32,
+        /// The child incarnation the state was read from.
+        incarnation: u64,
+        /// The bytes read (a whole state blob).
+        blob: Arc<[u8]>,
+    },
     /// Park a chain: it stays loaded, its thread stops running it.
     Park {
         /// The chain's key.
@@ -3243,6 +3256,12 @@ impl Supervisor {
                     }
                 }
             }
+            Command::KeepState {
+                key,
+                slot,
+                incarnation,
+                blob,
+            } => self.keep_state(key, slot, incarnation, blob),
             Command::Park { key } => {
                 let verified = self.verified();
                 if let Some(ch) = self.chains.get_mut(&key) {
@@ -4316,6 +4335,34 @@ impl Supervisor {
                 deadline,
                 waiting: mates,
             });
+        }
+    }
+
+    /// [`Command::KeepState`]. The slot keeps the generation of its last set, so an answer still on its way settles
+    /// as before.
+    fn keep_state(&mut self, key: u64, slot: u32, incarnation: u64, blob: Arc<[u8]>) {
+        if state_blob::check(&blob).is_err() {
+            return;
+        }
+        let Some(s) = self
+            .chains
+            .get_mut(&key)
+            .and_then(|c| c.slots.get_mut(slot as usize))
+        else {
+            return;
+        };
+        let state = SlotState {
+            slot,
+            generation: s.state.as_ref().map_or(0, |x| x.generation),
+            blob,
+        };
+        s.state = Some(state.clone());
+        // Before the verified hello only the table changes; the hello's load pass sends it.
+        if incarnation != self.incarnation
+            && !self.quarantine.contains(&(key, slot))
+            && self.verified()
+        {
+            let _ = self.send_state(key, &state);
         }
     }
 
