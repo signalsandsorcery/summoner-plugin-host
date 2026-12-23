@@ -5,6 +5,10 @@
 //! image loaded, which here includes every hosted plugin's (many plugins carry their own singletons) and the editor
 //! dylib's, while chain threads may still be inside plugin code. `_exit` ends the process at once: no handlers, no
 //! destructors, no stdio flush. A caller that wrote to stdout flushes it first; files it wrote must already be closed.
+//!
+//! Windows' `_exit` is not that: it goes through `ExitProcess`, which ends every other thread wherever it stands and
+//! then detaches every DLL, so each hosted plugin's destructors run, against locks a dead thread may still hold. There
+//! the process terminates itself.
 
 /// One hook run by [`exit_now`] before `_exit` (the diagnostic log's bounded flush and `session.end`). Set once;
 /// it must be bounded (the diagnostic log's waits at most 20 ms) and never take a lock a chain thread can hold.
@@ -22,6 +26,14 @@ pub fn set_pre_exit(f: fn()) {
 pub fn exit_now(code: i32) -> ! {
     if let Some(f) = PRE_EXIT.get() {
         f();
+    }
+    // The mutation check (never in a normal build): the C runtime's `_exit`, which runs the plugins' destructors.
+    // summoner-host's `shutdown_with_a_live_chain_exits_0_without_static_destructors` must fail on Windows.
+    #[cfg(all(windows, not(mutant_exit_detaches_dlls)))]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: our own process's pseudo handle; the process ends at once.
+        unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
     }
     // SAFETY: `_exit` takes a plain int and never returns; it touches no memory of ours. Skipping destructors and
     // handlers is the point (they may run plugin code while other threads are inside it); the kernel closes every

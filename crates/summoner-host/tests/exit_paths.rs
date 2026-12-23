@@ -12,23 +12,28 @@
 //! - (c) `shutdown` → exit 0.
 //!
 //! Every process a test starts is ended by its recorded pid (never by name).
-// The host over a unix socket on fd 3 (socketpairs, descriptor passing, process groups): unix only. The
-// Windows host is driven through the supervisor (the other tests) and tests/windows_*.rs.
-#![cfg(unix)]
+// (a) and (b) hold the control socket themselves: unix only. On Windows every end of the child's goes through the same
+// exit as (c), and tests/windows_process_model.rs kills the parent.
 #![deny(unsafe_code)]
 
 mod common;
 
 use common::drive::{Bridged, Drive};
 use common::*;
+#[cfg(unix)]
 use std::collections::BTreeSet;
+#[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use summoner::supervisor::{Command, Event};
 use summoner_proto::layout::Geometry;
+#[cfg(unix)]
 use summoner_sys::exit_watch::ExitWatch;
 
 const B: usize = 64;
@@ -75,7 +80,11 @@ fn chain(rig: &mut Rig) -> Drive {
             Event::ChainReady { key: KEY, .. } | Event::ChainDown { key: KEY, .. }
         )
     }) {
-        Event::ChainReady { link, .. } => link,
+        Event::ChainReady { link, slots, .. } => {
+            // A chain whose slot did not load passes the noise too.
+            assert!(slots[0].ok, "the ATEXIT plugin loaded");
+            link
+        }
         e => panic!("the ATEXIT chain did not load: {e:?}"),
     };
     let mut eng = Drive::new(noise(48_000), vec![Bridged::fx(&link)], B);
@@ -98,6 +107,7 @@ fn keep_processing(eng: &mut Drive, d: Duration) {
 }
 
 /// This process's unix sockets, by descriptor number (`/dev/fd`, each stat'ed through its own entry).
+#[cfg(unix)]
 fn sockets() -> BTreeSet<u32> {
     let mut s = BTreeSet::new();
     for e in std::fs::read_dir("/dev/fd").unwrap().flatten() {
@@ -112,6 +122,7 @@ fn sockets() -> BTreeSet<u32> {
 }
 
 /// Another descriptor of this process's open socket `n`. (`/dev/fd/<n>` cannot be opened for a socket on Linux.)
+#[cfg(unix)]
 fn another(n: u32) -> std::io::Result<std::os::fd::OwnedFd> {
     let n = i32::try_from(n).expect("a descriptor");
     // SAFETY: `n` is one of `sockets()`, held by the running rig; it is borrowed for this one call.
@@ -130,6 +141,7 @@ fn exited(rig: &mut Rig) -> String {
 
 /// (a) The host application's side of the control socket shut for writing, the supervisor otherwise untouched: the
 /// child reads EOF (`n <= 0`) and `_exit(0)`s.
+#[cfg(unix)]
 #[test]
 fn eof_with_a_live_chain_exits_0_without_static_destructors() {
     if lab_plugins::absent("eof_with_a_live_chain_exits_0_without_static_destructors") {
@@ -187,6 +199,7 @@ fn shutdown_with_a_live_chain_exits_0_without_static_destructors() {
 /// also held by a keeper (`/bin/sleep`, the socket as its stdin), so the parent's death closes nothing and the child
 /// sees no EOF: only the orphan watch ends it (without the keeper, EOF and the watch race, two exits at once). It
 /// writes the child's pid, the marker's path and the keepers' pids, then keeps processing until it is killed.
+#[cfg(unix)]
 #[test]
 fn o1_parent_role() {
     let Some(out) = std::env::var_os("HC_O1_PARENT_OUT") else {
@@ -226,6 +239,7 @@ fn o1_parent_role() {
 
 /// (b) The parent (the supervisor's process) SIGKILLed while the chain processes, the control socket still open (the
 /// role's keeper): the orphan watch `_exit(3)`s; the static destructor never runs.
+#[cfg(unix)]
 #[test]
 fn a_killed_parent_with_a_live_chain_ends_the_child_without_static_destructors() {
     if lab_plugins::absent(

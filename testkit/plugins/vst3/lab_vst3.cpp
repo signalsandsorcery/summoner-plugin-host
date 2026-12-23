@@ -59,7 +59,7 @@
 // can when a host's exit runs them while its threads are still inside the plugin. Armed only by a file
 // `$HOME/summoner-lab-atexit.arm` (a test's scratch home): the destructor writes `$HOME/summoner-lab-atexit.ran`, then labAbort()
 // (a SIGKILL under SUMMONER_LAB_DEATH=kill, so no crash report). Unarmed it does nothing. A host that ends with `_exit`
-// never runs it.
+// (on Windows TerminateProcess: `_exit` detaches every DLL there) never runs it.
 // SIDECHAIN (SUMMONER_LAB_FIXTURE_SIDECHAIN, clean-room pins): the gain (kind 1) with a mono auxiliary input that is not
 // default-active and a second, default-active stereo output: default channels 2 in, 4 out.
 // REFUSESETUP (SUMMONER_LAB_FIXTURE_REFUSESETUP, clean-room pins): the gain (kind 1) whose first setupProcessing per
@@ -89,7 +89,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <unistd.h>
 #endif
 #if defined(SUMMONER_LAB_FIXTURE_FPCR)
 #include <cfloat>
@@ -193,8 +192,10 @@ struct AtExitDeath {
         if (home == nullptr)
             return;
         const std::string dir(home);
-        if (::access((dir + "/summoner-lab-atexit.arm").c_str(), F_OK) != 0)
+        FILE* armed = std::fopen((dir + "/summoner-lab-atexit.arm").c_str(), "r");
+        if (armed == nullptr)
             return;
+        std::fclose(armed);
         if (FILE* f = std::fopen((dir + "/summoner-lab-atexit.ran").c_str(), "w")) {
             std::fputs("the static destructor ran\n", f);
             std::fclose(f);

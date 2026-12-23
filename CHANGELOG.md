@@ -28,6 +28,8 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   without it. So one song exports to the same bytes every time, and a change in a render's last blocks no longer refuses it.
   Only a flag that can move the latency holds a render (`kLatencyChanged`, `kReloadComponent`, `kIoChanged`): a plug-in
   that tells of new values in every block costs an export nothing.
+- On Windows the host program's end no longer runs the plug-ins' own clean-up code while their threads are stopped
+  halfway, which could hang or crash it at every shutdown. macOS and Linux never did.
 - On Windows a host program that refuses its options ends once, with `DownReason::Usage` and one message that names them,
   as on macOS and Linux. It ends there before it connects, and that was taken for a crash: the supervisor started it again
   until its attempts were used up.
