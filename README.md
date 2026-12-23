@@ -141,6 +141,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+The host program compiles against the VST3 SDK, which is not in this repository. Fetch it once, at the pinned commits,
+into a folder you name (in a Bash shell; Git Bash on Windows):
+
+```sh
+export SUMMONER_VST3_SDK_CACHE="$PWD/target.noindex/sdk-cache/vst3sdk"
+tools/fetch-vst3-subs.sh --superproject
+```
+
+The build reads the same variable, so keep it set. Then:
+
 ```sh
 cargo build -p summoner-host
 cargo run -p summoner --example summoner_quickstart -- target/debug/summoner-host
@@ -175,6 +185,19 @@ Respawn attempts are limited. When they run out, chains stay silent until your a
 The `summoner-testkit` crate contains a test double of the host program. It speaks the real protocol over trivial
 DSP, and its behaviour (crashes, hangs, slow blocks and more) is set by knobs. Your own tests can use it to
 exercise every failure path without installing a single third-party plugin.
+
+### Running this repository's tests
+
+The library crates need no SDK:
+
+```sh
+cargo test -p summoner-proto -p summoner-plugin -p summoner-rt -p summoner -p summoner-scan -p summoner-testkit
+```
+
+`cargo test --workspace` also builds the crates that call the VST3 SDK, so it stops in `summoner-sys` until the SDK is
+fetched and `SUMMONER_VST3_SDK_CACHE` is set, as [above](#how-it-is-used). The tests that load the repository's own plug-in
+fixtures need those built too, with CMake and Ninja: `tools/build-plugins.sh --fetch`, which on macOS also needs
+`SUMMONER_AU_SDK_CACHE`. The [workflow](.github/workflows/ci.yml) shows every command.
 
 ## The crates
 
