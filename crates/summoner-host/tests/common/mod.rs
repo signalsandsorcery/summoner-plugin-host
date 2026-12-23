@@ -656,7 +656,7 @@ impl Rig {
             return;
         }
         self.lookups_clean();
-        let text = fswatch_v2::read_log(std::path::Path::new(&self.log));
+        let text = read_live_log(std::path::Path::new(&self.log));
         assert_fswatch_v2(&text);
         assert!(text.contains(bundle), "the recorder saw the load:\n{text}");
         for bad in [
@@ -669,6 +669,19 @@ impl Rig {
                 "{bad} touched:\n{text}"
             );
         }
+    }
+}
+
+/// A recorder's log while a process may still write it (after a death the next child is up at once): read again, for two
+/// seconds at most, until its last line is whole. One that stays cut is the reader's to refuse.
+fn read_live_log(path: &std::path::Path) -> String {
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        let text = fswatch_v2::read_log(path);
+        if text.is_empty() || text.ends_with('\n') || Instant::now() >= until {
+            return text;
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

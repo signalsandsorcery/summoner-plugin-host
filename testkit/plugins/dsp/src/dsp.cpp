@@ -100,6 +100,10 @@ namespace {
     ::TerminateProcess(::GetCurrentProcess(), 9);
 #else
     ::kill(::getpid(), SIGKILL);
+    // The kill is the process's, not this thread's: this thread may run on for a moment, and an abort() here would then
+    // be the death that is seen, with a crash report.
+    for (;;)
+        ::pause();
 #endif
     std::abort();
 }
