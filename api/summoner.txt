@@ -1,6 +1,7 @@
 # The public API of summoner (tools/public-api.py; rustdoc JSON format_version 61, target aarch64-apple-darwin).
 # Regenerate: tools/public-api.py gen summoner; check: tools/public-api.py check.
 #[non_exhaustive] pub enum summoner::depth::DepthChange
+#[non_exhaustive] pub enum summoner::offline::OfflineError
 #[non_exhaustive] pub enum summoner::supervisor::ChildState
 #[non_exhaustive] pub enum summoner::supervisor::Command
 #[non_exhaustive] pub enum summoner::supervisor::DownReason
@@ -9,6 +10,8 @@
 #[non_exhaustive] pub enum summoner::supervisor::StateSource
 #[non_exhaustive] pub enum summoner::supervisor::WorkgroupRoute
 #[non_exhaustive] pub struct summoner::depth::DepthPolicy
+#[non_exhaustive] pub struct summoner::offline::OfflineSound
+#[non_exhaustive] pub struct summoner::offline::OfflineSpec
 #[non_exhaustive] pub struct summoner::supervisor::ChainSpec
 #[non_exhaustive] pub struct summoner::supervisor::Config
 #[non_exhaustive] pub struct summoner::supervisor::Fresh
@@ -19,6 +22,10 @@
 #[non_exhaustive] pub struct summoner::supervisor::SlotState
 impl core::clone::Clone for summoner::depth::DepthChange
 impl core::clone::Clone for summoner::depth::DepthPolicy
+impl core::clone::Clone for summoner::offline::OfflineCancel
+impl core::clone::Clone for summoner::offline::OfflineError
+impl core::clone::Clone for summoner::offline::OfflineSound
+impl core::clone::Clone for summoner::offline::OfflineSpec
 impl core::clone::Clone for summoner::supervisor::ChainSpec
 impl core::clone::Clone for summoner::supervisor::ChildLogSet
 impl core::clone::Clone for summoner::supervisor::ChildState
@@ -49,6 +56,7 @@ impl core::clone::TrivialClone for summoner::supervisor::RoutePref
 impl core::clone::TrivialClone for summoner::supervisor::StateSource
 impl core::clone::TrivialClone for summoner::supervisor::WorkgroupRoute
 impl core::cmp::Eq for summoner::depth::DepthChange
+impl core::cmp::Eq for summoner::offline::OfflineError
 impl core::cmp::Eq for summoner::supervisor::ChildLogSet
 impl core::cmp::Eq for summoner::supervisor::ChildState
 impl core::cmp::Eq for summoner::supervisor::DownReason
@@ -61,6 +69,7 @@ impl core::cmp::Eq for summoner::supervisor::RoutePref
 impl core::cmp::Eq for summoner::supervisor::StateSource
 impl core::cmp::Eq for summoner::supervisor::WorkgroupRoute
 impl core::cmp::PartialEq for summoner::depth::DepthChange
+impl core::cmp::PartialEq for summoner::offline::OfflineError
 impl core::cmp::PartialEq for summoner::supervisor::ChildLogSet
 impl core::cmp::PartialEq for summoner::supervisor::ChildState
 impl core::cmp::PartialEq for summoner::supervisor::DownReason
@@ -75,15 +84,22 @@ impl core::cmp::PartialEq for summoner::supervisor::StateSource
 impl core::cmp::PartialEq for summoner::supervisor::WorkgroupRoute
 impl core::default::Default for summoner::clock::ManualClock
 impl core::default::Default for summoner::depth::DepthPolicy
+impl core::default::Default for summoner::offline::OfflineCancel
 impl core::default::Default for summoner::supervisor::ControlCounters
 impl core::default::Default for summoner::supervisor::Names
 impl core::default::Default for summoner::supervisor::NoChildLog
+impl core::error::Error for summoner::offline::OfflineError
 impl core::error::Error for summoner::supervisor::Busy
 impl core::fmt::Debug for summoner::clock::ManualClock
 impl core::fmt::Debug for summoner::clock::SystemClock
 impl core::fmt::Debug for summoner::depth::DepthChange
 impl core::fmt::Debug for summoner::depth::DepthController
 impl core::fmt::Debug for summoner::depth::DepthPolicy
+impl core::fmt::Debug for summoner::offline::OfflineCancel
+impl core::fmt::Debug for summoner::offline::OfflineError
+impl core::fmt::Debug for summoner::offline::OfflinePass
+impl core::fmt::Debug for summoner::offline::OfflineSound
+impl core::fmt::Debug for summoner::offline::OfflineSpec
 impl core::fmt::Debug for summoner::supervisor::Busy
 impl core::fmt::Debug for summoner::supervisor::ChainSpec
 impl core::fmt::Debug for summoner::supervisor::ChildLogSet
@@ -104,6 +120,7 @@ impl core::fmt::Debug for summoner::supervisor::RoutePref
 impl core::fmt::Debug for summoner::supervisor::SlotState
 impl core::fmt::Debug for summoner::supervisor::StateSource
 impl core::fmt::Debug for summoner::supervisor::WorkgroupRoute
+impl core::fmt::Display for summoner::offline::OfflineError
 impl core::fmt::Display for summoner::supervisor::Busy
 impl core::hash::Hash for summoner::supervisor::ChildState
 impl core::marker::Copy for summoner::depth::DepthChange
@@ -123,6 +140,11 @@ impl core::marker::Send for summoner::clock::SystemClock
 impl core::marker::Send for summoner::depth::DepthChange
 impl core::marker::Send for summoner::depth::DepthController
 impl core::marker::Send for summoner::depth::DepthPolicy
+impl core::marker::Send for summoner::offline::OfflineCancel
+impl core::marker::Send for summoner::offline::OfflineError
+impl core::marker::Send for summoner::offline::OfflinePass
+impl core::marker::Send for summoner::offline::OfflineSound
+impl core::marker::Send for summoner::offline::OfflineSpec
 impl core::marker::Send for summoner::supervisor::Bridge
 impl core::marker::Send for summoner::supervisor::Busy
 impl core::marker::Send for summoner::supervisor::ChainSpec
@@ -149,6 +171,11 @@ impl core::marker::Sync for summoner::clock::SystemClock
 impl core::marker::Sync for summoner::depth::DepthChange
 impl core::marker::Sync for summoner::depth::DepthController
 impl core::marker::Sync for summoner::depth::DepthPolicy
+impl core::marker::Sync for summoner::offline::OfflineCancel
+impl core::marker::Sync for summoner::offline::OfflineError
+impl core::marker::Sync for summoner::offline::OfflinePass
+impl core::marker::Sync for summoner::offline::OfflineSound
+impl core::marker::Sync for summoner::offline::OfflineSpec
 impl core::marker::Sync for summoner::supervisor::Bridge
 impl core::marker::Sync for summoner::supervisor::Busy
 impl core::marker::Sync for summoner::supervisor::ChainSpec
@@ -170,6 +197,7 @@ impl core::marker::Sync for summoner::supervisor::RoutePref
 impl core::marker::Sync for summoner::supervisor::SlotState
 impl core::marker::Sync for summoner::supervisor::StateSource
 impl core::marker::Sync for summoner::supervisor::WorkgroupRoute
+impl core::ops::drop::Drop for summoner::offline::OfflinePass
 impl core::ops::drop::Drop for summoner::supervisor::Bridge
 impl summoner::clock::Clock for summoner::clock::ManualClock
 impl summoner::clock::Clock for summoner::clock::SystemClock
@@ -178,6 +206,8 @@ pub const fn summoner::supervisor::Names::with_mach_service(self, mach_service: 
 pub const fn summoner::supervisor::Names::with_scan_thread(self, scan_thread: &'static str) -> summoner::supervisor::Names
 pub const fn summoner::supervisor::Names::with_stderr(self, stderr: &'static str) -> summoner::supervisor::Names
 pub const fn summoner::supervisor::Names::with_thread(self, thread: &'static str) -> summoner::supervisor::Names
+pub const summoner::offline::MAX_FRAMES: usize = _
+pub const summoner::offline::MAX_PCM_BYTES: usize = _
 pub const summoner::supervisor::ATTEMPTS: u32 = 3
 pub const summoner::supervisor::BURST_BUDGET: core::time::Duration = _
 pub const summoner::supervisor::BURST_BYTES: u64 = _
@@ -205,6 +235,25 @@ pub field summoner::depth::DepthPolicy::min_interval: core::time::Duration
 pub field summoner::depth::DepthPolicy::raise_bucket: usize
 pub field summoner::depth::DepthPolicy::raise_window: core::time::Duration
 pub field summoner::depth::DepthPolicy::share: f64
+pub field summoner::offline::OfflineError::Incomplete::reason: summoner_proto::codec::IncompleteTake
+pub field summoner::offline::OfflineError::Incomplete::slot: u32
+pub field summoner::offline::OfflineError::NoMemory::bytes: usize
+pub field summoner::offline::OfflineError::NotReady::within: core::time::Duration
+pub field summoner::offline::OfflineError::PluginRefused::name: alloc::string::String
+pub field summoner::offline::OfflineError::PluginRefused::slot: u32
+pub field summoner::offline::OfflineError::StateRefused::slot: u32
+pub field summoner::offline::OfflineError::TooSlow::within: core::time::Duration
+pub field summoner::offline::OfflineSound::left: alloc::vec::Vec<f32>
+pub field summoner::offline::OfflineSound::non_finite: u64
+pub field summoner::offline::OfflineSound::right: alloc::vec::Vec<f32>
+pub field summoner::offline::OfflineSound::sample_rate: f64
+pub field summoner::offline::OfflineSpec::block_frames: u32
+pub field summoner::offline::OfflineSpec::finish_within: core::time::Duration
+pub field summoner::offline::OfflineSpec::frames: usize
+pub field summoner::offline::OfflineSpec::plugins: alloc::vec::Vec<summoner_proto::plugin::PluginRef>
+pub field summoner::offline::OfflineSpec::ready_within: core::time::Duration
+pub field summoner::offline::OfflineSpec::render: summoner_rt::render::RenderConfig
+pub field summoner::offline::OfflineSpec::states: alloc::vec::Vec<summoner::supervisor::SlotState>
 pub field summoner::supervisor::ChainSpec::depth: u8
 pub field summoner::supervisor::ChainSpec::enabled: alloc::vec::Vec<bool>
 pub field summoner::supervisor::ChainSpec::geometry: summoner_proto::layout::Geometry
@@ -451,6 +500,14 @@ pub fn summoner::depth::DepthController::lowering_pending(&self) -> bool
 pub fn summoner::depth::DepthController::new(policy: summoner::depth::DepthPolicy, depth: u8, now: core::time::Duration) -> summoner::depth::DepthController
 pub fn summoner::depth::DepthController::observe(&mut self, now: core::time::Duration, hist: [u32; 16]) -> core::option::Option<summoner::depth::DepthChange>
 pub fn summoner::depth::DepthPolicy::new(raise_bucket: usize, raise_window: core::time::Duration, lower_bucket: usize, lower_window: core::time::Duration, share: f64, min_interval: core::time::Duration) -> summoner::depth::DepthPolicy
+pub fn summoner::offline::OfflineCancel::cancel(&self) -> bool
+pub fn summoner::offline::OfflineCancel::new() -> summoner::offline::OfflineCancel
+pub fn summoner::offline::OfflineError::retryable(&self) -> bool
+pub fn summoner::offline::OfflinePass::finish(self) -> core::result::Result<summoner::offline::OfflineSound, summoner::offline::OfflineError>
+pub fn summoner::offline::OfflinePass::prepare(config: summoner::supervisor::Config, spec: summoner::offline::OfflineSpec, cancel: &summoner::offline::OfflineCancel) -> core::result::Result<summoner::offline::OfflinePass, summoner::offline::OfflineError>
+pub fn summoner::offline::OfflinePass::render_block(&mut self, block: &summoner_rt::render::RenderBlock<'_>) -> core::result::Result<summoner_rt::render::BlockOutcome, summoner::offline::OfflineError>
+pub fn summoner::offline::OfflinePass::rendered(&self) -> usize
+pub fn summoner::offline::OfflineSpec::new(plugins: alloc::vec::Vec<summoner_proto::plugin::PluginRef>, frames: usize) -> summoner::offline::OfflineSpec
 pub fn summoner::supervisor::Bridge::counters(&self) -> &alloc::rcs::arc::Arc<summoner::supervisor::ControlCounters>
 pub fn summoner::supervisor::Bridge::send(&self, c: summoner::supervisor::Command) -> core::result::Result<(), summoner::supervisor::Busy>
 pub fn summoner::supervisor::Bridge::send_corr(&self, c: summoner::supervisor::Command, corr: core::option::Option<alloc::string::String>) -> core::result::Result<(), summoner::supervisor::Busy>
@@ -536,10 +593,13 @@ pub fn summoner::supervisor::region_flags(role: summoner_proto::codec::Role) -> 
 pub fn summoner::supervisor::spawn_args(cfg: &summoner::supervisor::Config) -> alloc::vec::Vec<std::ffi::os_str::OsString>
 pub mod summoner::clock
 pub mod summoner::depth
+pub mod summoner::offline
 pub mod summoner::supervisor
 pub struct summoner::clock::ManualClock(_);
 pub struct summoner::clock::SystemClock(_);
 pub struct summoner::depth::DepthController {private fields}
+pub struct summoner::offline::OfflineCancel(_);
+pub struct summoner::offline::OfflinePass {private fields}
 pub struct summoner::supervisor::Bridge {private fields}
 pub struct summoner::supervisor::Busy(pub summoner::supervisor::Command);
 pub struct summoner::supervisor::ControlCounters {private fields}
@@ -548,6 +608,21 @@ pub trait summoner::clock::Clock: core::marker::Send + core::marker::Sync + core
 pub trait summoner::supervisor::LevelSource: core::marker::Send + core::marker::Sync
 pub variant summoner::depth::DepthChange::Lower
 pub variant summoner::depth::DepthChange::Raise
+pub variant summoner::offline::OfflineError::Block(summoner_rt::render::RenderError)
+pub variant summoner::offline::OfflineError::CancelUsed
+pub variant summoner::offline::OfflineError::Cancelled
+pub variant summoner::offline::OfflineError::Empty
+pub variant summoner::offline::OfflineError::HostLost(summoner::supervisor::DownReason)
+pub variant summoner::offline::OfflineError::HostTooOld
+pub variant summoner::offline::OfflineError::Incomplete {}
+pub variant summoner::offline::OfflineError::Invalid(alloc::string::String)
+pub variant summoner::offline::OfflineError::NoMemory {}
+pub variant summoner::offline::OfflineError::NotReady {}
+pub variant summoner::offline::OfflineError::PluginRefused {}
+pub variant summoner::offline::OfflineError::Start(alloc::string::String)
+pub variant summoner::offline::OfflineError::StateRefused {}
+pub variant summoner::offline::OfflineError::TooSlow {}
+pub variant summoner::offline::OfflineError::Unconfirmed
 pub variant summoner::supervisor::ChildLogSet::Applied
 pub variant summoner::supervisor::ChildLogSet::Mismatch
 pub variant summoner::supervisor::ChildLogSet::Refused

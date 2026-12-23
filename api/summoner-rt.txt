@@ -361,6 +361,7 @@ pub fn summoner_rt::ChainState::set_clock_tag(&mut self, tag: u8)
 pub fn summoner_rt::ChainState::suspend(&mut self)
 pub fn summoner_rt::ChainState::visit(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters) -> bool
 pub fn summoner_rt::ChainState::visit_chased(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters, chase: &summoner_rt::rt::Chase<'_>) -> bool
+pub fn summoner_rt::ChainState::with_dry(self) -> summoner_rt::rt::ChainState
 pub fn summoner_rt::ChaseNote::new(note: u8, velocity: u8) -> summoner_rt::rt::ChaseNote
 pub fn summoner_rt::ChaseQuery::sounding(&self, p: u64, eps: u64, f: &mut dyn core::ops::function::FnMut(summoner_rt::rt::ChaseNote))
 pub fn summoner_rt::ChaseStats::new(edges: u32, chased: u32, skipped: u32, release_steps: u32) -> summoner_rt::rt::ChaseStats
@@ -502,6 +503,7 @@ pub fn summoner_rt::rt::ChainState::set_clock_tag(&mut self, tag: u8)
 pub fn summoner_rt::rt::ChainState::suspend(&mut self)
 pub fn summoner_rt::rt::ChainState::visit(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters) -> bool
 pub fn summoner_rt::rt::ChainState::visit_chased(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters, chase: &summoner_rt::rt::Chase<'_>) -> bool
+pub fn summoner_rt::rt::ChainState::with_dry(self) -> summoner_rt::rt::ChainState
 pub fn summoner_rt::rt::ChaseNote::new(note: u8, velocity: u8) -> summoner_rt::rt::ChaseNote
 pub fn summoner_rt::rt::ChaseQuery::sounding(&self, p: u64, eps: u64, f: &mut dyn core::ops::function::FnMut(summoner_rt::rt::ChaseNote))
 pub fn summoner_rt::rt::ChaseStats::new(edges: u32, chased: u32, skipped: u32, release_steps: u32) -> summoner_rt::rt::ChaseStats
