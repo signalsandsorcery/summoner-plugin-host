@@ -244,6 +244,7 @@ fn poll_plugins(sh: &Shared, mouse_down: bool) -> bool {
     let unparking = complete_unparks(sh);
     for c in sh.all_chains() {
         c.complete_unpark(&sh.w);
+        c.look_for_blocks();
         // Every slot is polled (each takes its own notices), then the chain's latency is checked once.
         let mut any = false;
         for (k, s) in c.slots.iter().enumerate() {

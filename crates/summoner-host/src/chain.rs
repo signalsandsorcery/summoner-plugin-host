@@ -334,6 +334,9 @@ pub struct Chain {
     /// The message thread asks for a silent block ([`Chain::settle_edits`]), and how many asks were answered.
     edits_asked: AtomicBool,
     edits_answered: AtomicU64,
+    /// The last block's number as the message thread's looks found it, and when it first was that one
+    /// ([`Chain::look_for_blocks`]).
+    last_block: Mutex<(u64, Instant)>,
     tc_us: Option<u64>,
     stats: bool,
     thread: Mutex<Option<JoinHandle<Vec<u64>>>>,
@@ -432,6 +435,7 @@ impl Chain {
             stop: AtomicBool::new(false),
             edits_asked: AtomicBool::new(false),
             edits_answered: AtomicU64::new(0),
+            last_block: Mutex::new((0, Instant::now())),
             tc_us,
             stats,
             thread: Mutex::new(None),
@@ -538,9 +542,25 @@ impl Chain {
         }
     }
 
+    /// The message thread's look at whether blocks come (every plugin poll). The block numbers alone tell it, so the
+    /// chain's thread stores nothing for it.
+    pub fn look_for_blocks(&self) {
+        let seq = self.region.seq().load(Ordering::Acquire);
+        let mut last = self.last_block.lock().unwrap();
+        if last.0 != seq {
+            *last = (seq, Instant::now());
+        }
+    }
+
+    /// Whether no block has come for `span`, as far as the looks can tell.
+    fn silent_for(&self, span: Duration) -> bool {
+        let last = self.last_block.lock().unwrap();
+        last.0 == self.region.seq().load(Ordering::Acquire) && last.1.elapsed() >= span
+    }
+
     /// Before slot `i`'s state is read (message thread): the edits of its window that no block has taken are in the plugin,
     /// so the state holds them also in a song that plays nothing. A chain that plays takes them with its next block, and
-    /// is given two blocks' time to; a parked one, and one that still has no block then, is asked for a silent block
+    /// is given two blocks' time to; a parked one, and one that had no block for that long, is asked for a silent block
     /// ([`take_idle_edits`]). Mutation `mutant_idle_edits_wait`: nothing is asked.
     pub fn settle_edits(&self, i: usize) {
         let waits = || {
@@ -551,9 +571,12 @@ impl Chain {
             return;
         }
         let step = Duration::from_micros(500);
-        if self.routing.load(Ordering::Acquire) & PARKED_BIT == 0 {
-            let two = Duration::from_secs_f64(2.0 * self.geo.max_frames as f64 / self.rate);
-            let until = Instant::now() + two.clamp(Duration::from_millis(20), IDLE_WAIT);
+        let two = Duration::from_secs_f64(2.0 * self.geo.max_frames as f64 / self.rate)
+            .clamp(Duration::from_millis(20), IDLE_WAIT);
+        // Mutation `mutant_silence_unseen`: a silent chain is waited for as a playing one.
+        let silent = self.silent_for(two) && !cfg!(mutant_silence_unseen);
+        if self.routing.load(Ordering::Acquire) & PARKED_BIT == 0 && !silent {
+            let until = Instant::now() + two;
             while waits() && Instant::now() < until {
                 std::thread::sleep(step);
             }

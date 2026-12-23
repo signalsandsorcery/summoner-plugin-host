@@ -276,3 +276,25 @@ fn a_tail_goes_on_after_a_turn_in_a_pause() {
         "it ends"
     );
 }
+
+/// A chain that is not parked but had no block for a while is not waited for: the read takes no longer than the silent
+/// block. The shortest of several, so that a busy machine does not count. Mutation `mutant_silence_unseen`.
+#[test]
+fn a_silent_chain_is_not_waited_for() {
+    if lab_plugins::absent("a_silent_chain_is_not_waited_for") {
+        return;
+    }
+    let (mut rig, counters) = rig("idle-edits-at-once");
+    load(&mut rig, 1);
+    // Longer than the host's own look at its plugins (50 ms) and two blocks.
+    std::thread::sleep(Duration::from_millis(200));
+    let mut best = Duration::MAX;
+    for n in 1..=10 {
+        turn(&mut rig, 1, n);
+        let t = Instant::now();
+        read(&mut rig, 1);
+        best = best.min(t.elapsed());
+    }
+    assert!(best < Duration::from_millis(15), "{best:?}");
+    assert_eq!(idle_blocks(rig, &counters, 1), 10);
+}
