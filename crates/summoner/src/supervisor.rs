@@ -676,7 +676,8 @@ pub struct Config {
     pub clock: Arc<dyn Clock>,
     /// The supervisor's timer tick (250 ms).
     pub tick: Duration,
-    /// The respawn backoff after the first, second and third death (2, 4 and 8 s).
+    /// The respawn backoff after the first, second and third death (100 ms, 4 s and 8 s). One crash is healed at once; a
+    /// host that dies again within [`Config::forgive_after`] waits longer.
     pub backoff: [Duration; 3],
     /// How long a respawned child must stay up, its states confirmed, before the attempt counter resets (60 s).
     pub forgive_after: Duration,
@@ -761,7 +762,7 @@ impl Config {
             clock: crate::clock::SystemClock::new(),
             tick: Duration::from_millis(250),
             backoff: [
-                Duration::from_secs(2),
+                Duration::from_millis(100),
                 Duration::from_secs(4),
                 Duration::from_secs(8),
             ],
@@ -2640,6 +2641,10 @@ impl Supervisor {
                         .saturating_sub(self.now())
                         .max(Duration::from_millis(1)),
                 );
+            }
+            // A respawn is due on time, not at the next tick.
+            if let Some(at) = self.respawn_at {
+                wait = wait.min(at.saturating_sub(self.now()).max(Duration::from_millis(1)));
             }
             match rx.recv_timeout(wait) {
                 Ok(Inbound::Cmd(c, corr)) => {

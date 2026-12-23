@@ -161,7 +161,7 @@ fn an_abort_in_process_is_attributed_and_quarantined_at_the_second_death() {
         )
     });
     rig.recorder_clean();
-    // The respawn (2 s) reloads the chain; its parameters are sent again, so it dies again in process.
+    // The first respawn reloads the chain; its parameters are sent again, so it dies again in process.
     rig.advance_to_respawn(1);
     let Event::ChainReady { link, .. } =
         rig.wait(|e| matches!(e, Event::ChainReady { key: KEY, .. }))
@@ -183,6 +183,18 @@ fn an_abort_in_process_is_attributed_and_quarantined_at_the_second_death() {
             );
         }
         e => panic!("{e:?}"),
+    }
+    // The next host program loads the chain without it, and plays.
+    rig.advance_to_respawn(2);
+    let Event::ChainReady { link, .. } =
+        rig.wait(|e| matches!(e, Event::ChainReady { key: KEY, .. }))
+    else {
+        unreachable!()
+    };
+    let mut eng = engine(&link, vec![1.0]);
+    for _ in 0..20 {
+        eng.block();
+        assert!(settle(&link, Duration::from_secs(5)), "it goes on");
     }
 }
 

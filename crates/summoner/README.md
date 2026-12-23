@@ -32,7 +32,7 @@ channel it owns. Behind the `Bridge`, the supervisor's threads:
 
 | What happens | What the supervisor does | What your application sees |
 |---|---|---|
-| The host program crashes | respawns it after a backoff (2, 4, then 8 s), reloads every chain with its last known state | `ChainDown` with `DownReason::Crash`, `HostRestarted`, then `ChainReady` again |
+| The host program crashes | respawns it after a backoff (100 ms, 4, then 8 s), reloads every chain with its last known state | `ChainDown` with `DownReason::Crash`, `HostRestarted`, then `ChainReady` again |
 | A plugin kills the host program twice in a row | blames that slot and quarantines it: the slot keeps its place and passes audio through | `Quarantined`, then the chain back with that slot marked quarantined |
 | A chain stops making progress and does not answer a ping | kills the host program (the wedge detector) and treats it as a crash | `ChainDown` with `DownReason::Wedge` |
 | A send to the host program stalls | treats it as wedged | `ChainDown` with `DownReason::Stall` |

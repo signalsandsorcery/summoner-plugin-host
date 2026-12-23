@@ -20,6 +20,12 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 - `summoner_rt::rt::ChainState::set_live_note`: one note beside the chain's event list, held until it is taken back,
   whether or not the clock runs. The event list owns its own keys: a key it holds is not struck twice.
 
+### Changed
+
+- The first respawn after a crash of the host program comes after 100 ms, not 2 s, so the sound is back sooner
+  (`supervisor::Config::backoff`). The second and third still wait 4 and 8 s, a plug-in is still quarantined at the second
+  death in a row that names it, and the supervisor still gives up after three attempts.
+
 ### Fixed
 
 - VST3: a state set after a parameter value or an edit in the plug-in's window replaces them, also when no block has run in
