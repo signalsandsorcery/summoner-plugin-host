@@ -107,15 +107,13 @@ pub fn prohibit_activation() -> Result<(), &'static str> {
         return Err("no shared NSApplication");
     }
     // SAFETY: -[NSApplication setActivationPolicy:] has the signature `BOOL (*)(id, SEL, NSInteger)`; `app` is the
-    // shared application from above.
-    let set = unsafe {
+    // shared application from above. Its answer is no verdict: AppKit says NO as well when the policy was Prohibited
+    // already, as in every process without a bundle. The policy read back decides.
+    let _changed = unsafe {
         let f: unsafe extern "C" fn(Id, Sel, i64) -> bool =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         f(app, sel(c"setActivationPolicy:"), POLICY_PROHIBITED)
     };
-    if !set {
-        return Err("setActivationPolicy: refused");
-    }
     if own_policy(app) != POLICY_PROHIBITED {
         return Err("the activation policy did not stay Prohibited");
     }

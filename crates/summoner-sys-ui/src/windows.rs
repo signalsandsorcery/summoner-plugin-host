@@ -15,7 +15,9 @@ type CFTypeRef = *const c_void;
 /// One window of the process: its layer and its bounds (x, y, width, height, in global display points).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
+    /// `kCGWindowLayer`: 0 for an ordinary window.
     pub layer: i32,
+    /// x, y, width, height; zeros when CoreGraphics gives none.
     pub bounds: (f64, f64, f64, f64),
 }
 

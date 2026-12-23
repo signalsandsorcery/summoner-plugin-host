@@ -18,3 +18,8 @@ nsapp = []
 # windows.rs: CGWindowListCopyWindowInfo. OFF, enabled by nothing (the call alone connects to the WindowServer, which
 # preflights TCC ListenEvent and ScreenCapture): the no-UI watchdog is parked.
 windows = []
+
+# AppKit wants the main thread.
+[[test]]
+name = "prohibited"
+harness = false
