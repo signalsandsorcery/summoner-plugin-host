@@ -1402,7 +1402,6 @@ struct RenderSet {
 
 impl RenderSet {
     fn start(key: u64, b: usize, args: &[&str], input: std::sync::Arc<[f32]>) -> RenderSet {
-        use crate::common::drive::{Bridged, Drive, Input};
         use summoner_sys::bundle::{Bundle, Format};
 
         let bundle = lab_plugins::at("vst3/summoner-lab-hostile.vst3");
@@ -1412,17 +1411,47 @@ impl RenderSet {
                 bundle.display()
             );
         });
+        let xml = vst3_ref(&bundle, &hostile_cid(), "Summoner Lab Hostile");
+        Self::start_of(&xml, key, b, args, input, &[])
+    }
+
+    /// [`RenderSet::start_in`] as a render.
+    fn start_of(
+        xml: &str,
+        key: u64,
+        b: usize,
+        args: &[&str],
+        input: std::sync::Arc<[f32]>,
+        params: &[u32],
+    ) -> RenderSet {
+        let role = summoner_proto::codec::Role::Render;
+        Self::start_in(role, xml, key, b, args, input, params)
+    }
+
+    /// The set of any plugin; `params` are the parameters the test drives ([`Drive::set_param`]), 0 at first.
+    fn start_in(
+        role: summoner_proto::codec::Role,
+        xml: &str,
+        key: u64,
+        b: usize,
+        args: &[&str],
+        input: std::sync::Arc<[f32]>,
+        params: &[u32],
+    ) -> RenderSet {
+        use crate::common::drive::{Bridged, Drive, Input};
         let mut cfg = Config::new(child_bin(), SR, crate::common::state_hasher());
         cfg.args = args.iter().map(Into::into).collect();
         let (bridge, rx) = start(cfg);
         let mut seen = Vec::new();
-        let xml = vst3_ref(&bundle, &hostile_cid(), "Summoner Lab Hostile");
-        let mut sp = spec(&[&xml]);
+        let mut sp = spec(&[xml]);
         sp.geometry = Geometry {
             ch_in: 2,
             ..Geometry::stereo(b as u32)
         };
-        sp.role = summoner_proto::codec::Role::Render;
+        sp.role = role;
+        if !params.is_empty() {
+            sp.param_ids = std::sync::Arc::from(params);
+        }
         bridge
             .send(Command::Load {
                 key,
@@ -1447,12 +1476,16 @@ impl RenderSet {
         };
         assert!(
             slots.len() == 1 && slots[0].ok && !slots[0].quarantined,
-            "hostile fixture did not load: {slots:?}"
+            "the plugin did not load: {slots:?}"
         );
         let eng = Drive::new(
             Input::Once(input),
             vec![Bridged {
-                params: vec![1.0],
+                params: if params.is_empty() {
+                    vec![1.0]
+                } else {
+                    vec![0.0; params.len()]
+                },
                 ..Bridged::fx(&link)
             }],
             b,
@@ -1608,6 +1641,89 @@ fn a_render_sets_handover_waits_for_its_drain_past_any_block_gap() {
     }
 }
 
+/// A render waits for the plugin's cycle: with the processor out for 200 ms (`REACTIVATE=200`) and blocks asked for
+/// as fast as they come, at most two pass through (the one that fades out, the one that fades back in), so a render never
+/// holds as many dry blocks as the machine was slow.
+///
+/// Mutation `mutant_render_runs_through_a_latency_change`: hundreds.
+#[test]
+fn a_render_waits_for_a_latency_change_instead_of_playing_on() {
+    let sine: std::sync::Arc<[f32]> = vec![0.25; 48_000].into();
+    let xml = r#"{"format":"fake","fake":{"name":"r","gain":"1"}}"#;
+    let mut set = RenderSet::start_of(xml, 23, 512, &[], sine, &[]);
+    set.block();
+    set.bridge
+        .send(Command::SetState {
+            key: 23,
+            state: state(0, 1, "REACTIVATE=200"),
+        })
+        .map_err(|_| "busy")
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let (mut passed, mut done) = (0, false);
+    // Two blocks after the report, so that a count of a later block is in it, too.
+    let mut left = 2;
+    while left > 0 {
+        assert!(Instant::now() < until, "no slot.reactivated");
+        set.block();
+        while let Ok(e) = set.rx.try_recv() {
+            if let Event::SlotReactivated {
+                key: 23,
+                bypassed_blocks,
+                forced_take,
+                abandoned,
+                ..
+            } = e
+            {
+                assert!(!forced_take && !abandoned);
+                passed += bypassed_blocks;
+                done = true;
+            }
+        }
+        left -= i32::from(done);
+    }
+    assert!(passed <= 2, "{passed} blocks passed the plugin by");
+}
+
+/// A plugin that asks from inside a block, as a real one does: its change begins at the next block, in every render of it.
+/// The message thread learns of it only when it next looks, and the blocks up to then would each play on as if nothing
+/// had been asked, as many as the machine was quick.
+///
+/// Mutation `mutant_render_deaf_until_the_poll` (the wait begins at that look): the renders differ.
+#[test]
+fn a_render_hears_the_plugin_ask_before_the_message_thread_does() {
+    let ramp: std::sync::Arc<[f32]> = (0..48_000).map(|i| i as f32 / 48_000.0).collect();
+    let xml = r#"{"format":"fake","fake":{"name":"r","gain":"1"}}"#;
+    let render = |key: u64| -> Vec<f32> {
+        let mut set = RenderSet::start_of(xml, key, 256, &[], ramp.clone(), &[]);
+        set.bridge
+            .send(Command::SetState {
+                key,
+                state: state(0, 1, "RESTART=64;CYCLEMS=20;INBLOCK=10"),
+            })
+            .map_err(|_| "busy")
+            .unwrap();
+        let mut seen = Vec::new();
+        wait_for(&set.rx, &mut seen, |e| {
+            matches!(e, Event::StateApplied { generation: 1, .. })
+        });
+        (0..60).flat_map(|_| set.block()).collect()
+    };
+    let first = render(31);
+    // The tenth block asks; the eleventh fades out, the next fades in, and from there every frame is 64 late (and the
+    // one block that the bridge itself takes).
+    let settled = 13 * 256;
+    for (i, y) in first.iter().enumerate().skip(settled) {
+        let want = (i as f32 - 64.0 - 256.0) / 48_000.0;
+        assert!((y - want).abs() < 1e-4, "frame {i}: {y}, not {want}");
+    }
+    for key in 32..36 {
+        let again = render(key);
+        let differ = first.iter().zip(&again).position(|(a, b)| a != b);
+        assert_eq!(differ, None, "the first frame that differs, render {key}");
+    }
+}
+
 /// A render set whose blocks stop while its slot is announced (the render paused past its horizon, here
 /// `--test-render-take-horizon-ms 300`) is never taken by force: the cycle is abandoned at the horizon
 /// (`slot.reactivated {abandoned, not forced}`), so no block is ever handed a forced take's drop to silence, and the
@@ -1687,52 +1803,252 @@ fn a_fresh_prepare_preserves_the_render_sequence_and_rejects_the_previous_pass()
     assert_eq!(set.finalize(ack), RenderVerdict::Clean);
 }
 
-/// Render finalization: a restart the plugin raises on the pass's last block (the hostile VST3's `LATER=0:4096`
-/// right after the last block: its latency moves at once, its controller raises `kLatencyChanged` 20 ms later) is
-/// answered `Incomplete {Pending}` at the pass's final verdict: the take needs another block, and a render set never
-/// forces one (its horizon here is the default 33 s, so nothing abandons it during the test). The verdict is asked at
-/// the last ack until the restart has been raised: before it the pass is clean, from it on pending, never clean
-/// again inside the test. The finalize reads the plugin's restart notices itself (it never waits for the message
-/// thread's poll).
+/// A real VST3 whose latency changes at a fixed place in the song (testkit, MOVES) and whose activation takes 20 ms: three
+/// renders of it hold the same frames, wherever the change falls, the last block too, and each is written. Its request
+/// waits in the VST3 layer until the message thread's next look, and that look is what the render must not depend on.
+/// A plugin that tells of the change later, on a thread of its own, is written too; where its change falls is up to that
+/// thread, so those frames are not compared.
+///
+/// Mutation `mutant_render_deaf_until_the_poll`: the renders differ.
 #[test]
-fn a_restart_on_the_last_block_is_pending_at_the_final_verdict() {
-    if lab_plugins::absent("a_restart_on_the_last_block_is_pending_at_the_final_verdict") {
-        return;
+fn a_real_plugins_change_falls_on_the_same_frame_in_every_render() {
+    use std::sync::atomic::Ordering;
+    use summoner_proto::codec::RenderVerdict;
+    let bundle = lab_plugins::dir().join("vst3/summoner-lab-moves.vst3");
+    let mut cid = hostile_cid();
+    cid[15] = 0x4D;
+    let xml = vst3_ref(&bundle, &cid, "Summoner Lab Moves");
+    let ramp: std::sync::Arc<[f32]> = (0..48_000).map(|i| i as f32 / 48_000.0).collect();
+    let (b, blocks) = (512usize, 60usize);
+    let mut key = 60;
+    /// In the block, like 0, with `kParamValuesChanged` in the same call.
+    const TOGETHER: u32 = u32::MAX;
+    let mut render = |at: usize, how: u32| -> Vec<f32> {
+        key += 1;
+        let mut set = RenderSet::start_of(&xml, key, b, &[], ramp.clone(), &[]);
+        let (how, flags) = if how == TOGETHER { (0, 4) } else { (how, 0) };
+        set.set_state(1, format!("MOVE={at}:300:20:{how}:{flags}").as_bytes());
+        let mut seen = Vec::new();
+        wait_for(&set.rx, &mut seen, |e| {
+            matches!(e, Event::StateApplied { generation: 1, .. })
+        });
+        let y = (0..blocks).flat_map(|_| set.block()).collect();
+        let ack = set.link.region.ack().load(Ordering::Acquire);
+        assert_eq!(
+            set.finalize(ack),
+            RenderVerdict::Clean,
+            "asked at {at}, {how}"
+        );
+        y
+    };
+    let end = blocks * b;
+    for at in [10_000, end - 2 * b - 1, end - b - 1, end - 1] {
+        let first = render(at, 0);
+        // Half as loud from the start: it is the plugin that sounds.
+        for (i, y) in first.iter().enumerate().take(at - at % b).skip(b) {
+            let want = (i - b) as f32 / 48_000.0 * 0.5;
+            assert!(
+                (y - want).abs() < 1e-4,
+                "asked at {at}, frame {i}: {y}, not {want}"
+            );
+        }
+        for n in 0..2 {
+            // The second time with changed values in the same call: the latency flag still holds the render.
+            let again = render(at, if n == 0 { 0 } else { TOGETHER });
+            let differ = first.iter().zip(&again).position(|(a, b)| a != b);
+            assert_eq!(differ, None, "asked at {at}: the first frame that differs");
+        }
     }
+    // Well after the change: the plugin again, and as late as it says.
+    let y = render(10_000, 0);
+    for (i, y) in y.iter().enumerate().take(end).skip(20_000) {
+        let want = (i - b - 300) as f32 / 48_000.0 * 0.5;
+        assert!((y - want).abs() < 1e-4, "frame {i}: {y}, not {want}");
+    }
+    for how in [1, 5, 30] {
+        render(10_000, how);
+        render(end - 1, how);
+    }
+}
+
+/// A real VST3 that raises restart flags in every block of eight seconds, and what a render pays for it, counted in the
+/// blocks that waited (`--counters`), not in seconds. Changed values or titles cannot move the latency: no block waits. The
+/// latency flag without a change can: a block waits, but for a look made for it, not for the message thread's next tick
+/// (fifty milliseconds). A live chain never waits.
+///
+/// Mutations: `mutant_every_flag_holds_a_render` (values hold it too), `mutant_render_waits_for_the_tick` (no looks).
+#[test]
+fn a_plugin_that_nags_in_every_block_does_not_slow_a_render() {
+    use summoner_proto::codec::Role;
+    let bundle = lab_plugins::dir().join("vst3/summoner-lab-moves.vst3");
+    let mut cid = hostile_cid();
+    cid[15] = 0x4D;
+    let xml = vst3_ref(&bundle, &cid, "Summoner Lab Moves");
+    let dir = scratch("nag");
+    // kParamValuesChanged, kParamTitlesChanged, kLatencyChanged.
+    let nag = |role: Role, flags: u32| -> (u64, u64) {
+        let file = dir.join(format!("{role:?}-{flags}.txt"));
+        let key = 100 + u64::from(flags);
+        let args = ["--counters", file.to_str().unwrap()];
+        let input = vec![0.5; 384_000].into();
+        let mut set = RenderSet::start_in(role, &xml, key, 512, &args, input, &[]);
+        set.set_state(1, format!("NAG={flags}").as_bytes());
+        wait_for(&set.rx, &mut Vec::new(), |e| {
+            matches!(e, Event::StateApplied { generation: 1, .. })
+        });
+        let begun = Instant::now();
+        // (Nobody wakes this test when a live block is done: it looks every 50 ms.)
+        let blocks = if role == Role::Live { 75 } else { 750 };
+        let heard = (0..blocks).flat_map(|_| set.block()).filter(|y| *y == 0.25);
+        assert!(heard.count() > (blocks - 4) * 512, "the plugin plays");
+        let took = begun.elapsed();
+        drop(set); // shutdown: the host writes its counters
+        let until = Instant::now() + Duration::from_secs(10);
+        let text = loop {
+            match std::fs::read_to_string(&file) {
+                Ok(t) if t.contains("render waits") && t.ends_with('\n') => break t,
+                _ if Instant::now() > until => panic!("no counters at {}", file.display()),
+                _ => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("render waits"))
+            .unwrap();
+        println!("{role:?}, flags {flags}: {line}, {took:?} for {blocks} blocks");
+        let n: Vec<u64> = line.split(' ').filter_map(|w| w.parse().ok()).collect();
+        (n[0], n[1])
+    };
+    assert_eq!(nag(Role::Render, 0), (0, 0), "a quiet plugin");
+    assert_eq!(nag(Role::Render, 4), (0, 0), "values");
+    assert_eq!(nag(Role::Render, 16), (0, 0), "titles");
+    let (waits, looks) = nag(Role::Render, 8);
+    assert!(waits > 0 && waits <= 750, "{waits} blocks waited");
+    // The first block may meet the tick that was already running.
+    assert!(looks + 10 >= waits, "{waits} blocks waited, {looks} looks");
+    assert_eq!(nag(Role::Live, 8), (0, 0), "a live chain");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An Audio Unit whose latency moves at a fixed block, the last one too (the hostile one's latency switch): the host does not
+/// take it out for that, so each render is written and holds the same frames, and those of a render without the change.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_audio_units_latency_change_does_not_move_a_render() {
+    use std::sync::atomic::Ordering;
+    use summoner_proto::codec::RenderVerdict;
+    let bundle = lab_plugins::dir().join("au/summoner-lab-hostile.component");
+    let path = bundle.display().to_string();
+    let xml = au_ref(&path, b"aufx", b"SLho", b"SaSL", "Summoner Lab Hostile");
+    let ramp: std::sync::Arc<[f32]> = (0..48_000).map(|i| i as f32 / 48_000.0).collect();
+    let latency = 10u32; // H_LATENCY in tests/au.rs: 0.5 is 4,096 frames
+    let mut key = 90;
+    let mut render = |at: Option<usize>| -> Vec<f32> {
+        key += 1;
+        let mut set = RenderSet::start_of(&xml, key, 512, &[], ramp.clone(), &[latency]);
+        let y = (0..60)
+            .flat_map(|k| {
+                if at == Some(k) {
+                    set.eng.set_param(0, 0, 0.5);
+                }
+                set.block()
+            })
+            .collect();
+        let ack = set.link.region.ack().load(Ordering::Acquire);
+        assert_eq!(set.finalize(ack), RenderVerdict::Clean, "at {at:?}");
+        if at == Some(20) {
+            // The Audio Unit did change it.
+            let Event::LatencyChanged { link, .. } = wait_for(
+                &set.rx,
+                &mut Vec::new(),
+                |e| matches!(e, Event::LatencyChanged { key: k, .. } if *k == key),
+            ) else {
+                unreachable!()
+            };
+            assert_eq!(link.plugin_latency, 4_096);
+        }
+        y
+    };
+    let still = render(None);
+    assert!(still.iter().any(|y| *y > 0.1), "it plays");
+    for at in [20, 58, 59] {
+        for _ in 0..3 {
+            assert!(render(Some(at)) == still, "moved at block {at}");
+        }
+    }
+}
+
+/// A latency change that takes longer than a render waits: the blocks went past the plugin, so the final verdict names
+/// its slot, although the change is done by then.
+#[test]
+fn a_render_that_waited_too_long_for_a_change_is_not_clean() {
     use std::sync::atomic::Ordering;
     use summoner_proto::codec::{IncompleteTake, RenderVerdict};
-    let sine: std::sync::Arc<[f32]> = (0..48_000)
-        .map(|t| 0.5 * (2.0 * std::f64::consts::PI * 100.0 / SR * t as f64).sin() as f32)
-        .collect();
-    let mut set = RenderSet::start(24, 512, &[], sine);
-    for _ in 0..4 {
+    let xml = r#"{"format":"fake","fake":{"name":"r","gain":"1"}}"#;
+    let args = ["--test-render-settle-ms", "100"];
+    let mut set = RenderSet::start_of(xml, 51, 256, &args, vec![0.5; 48_000].into(), &[]);
+    let ask = state(0, 1, "RESTART=64;CYCLEMS=1000;INBLOCK=10");
+    set.bridge
+        .send(Command::SetState {
+            key: 51,
+            state: ask,
+        })
+        .map_err(|_| "busy")
+        .unwrap();
+    let mut done = Vec::new();
+    let until = Instant::now() + Duration::from_secs(20);
+    while done.is_empty() {
+        assert!(Instant::now() < until, "the change never ended");
         set.block();
+        set.reactivated(&mut done);
     }
     let ack = set.link.region.ack().load(Ordering::Acquire);
     assert_eq!(
         set.finalize(ack),
-        RenderVerdict::Clean,
-        "before the restart"
+        RenderVerdict::Incomplete {
+            slot: 0,
+            reason: IncompleteTake::Pending
+        }
     );
-    set.set_state(1, b"LATER=0:4096");
-    let pending = RenderVerdict::Incomplete {
-        slot: 0,
-        reason: IncompleteTake::Pending,
-    };
-    let until = Instant::now() + Duration::from_secs(3);
-    let mut verdict = RenderVerdict::Clean;
-    while verdict == RenderVerdict::Clean && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-        verdict = set.finalize(ack);
+}
+
+/// A plugin that asks for its latency change inside the pass's last block, or the one before: the pass is written, with the
+/// same frames each time. The change would only be heard after the end, and the next pass prepares the plugin anew.
+#[test]
+fn a_change_in_a_passs_last_blocks_does_not_cost_the_render() {
+    use std::sync::atomic::Ordering;
+    use summoner_proto::codec::RenderVerdict;
+    let ramp: std::sync::Arc<[f32]> = (0..48_000).map(|i| i as f32 / 48_000.0).collect();
+    let xml = r#"{"format":"fake","fake":{"name":"r","gain":"1"}}"#;
+    for (from_end, first_key) in [(0, 41), (1, 44), (2, 47)] {
+        let renders: Vec<Vec<f32>> = (first_key..first_key + 3)
+            .map(|key| {
+                let mut set = RenderSet::start_of(xml, key, 256, &[], ramp.clone(), &[]);
+                let ask = format!("RESTART=64;CYCLEMS=20;INBLOCK={}", 20 - from_end);
+                set.bridge
+                    .send(Command::SetState {
+                        key,
+                        state: state(0, 1, &ask),
+                    })
+                    .map_err(|_| "busy")
+                    .unwrap();
+                let mut seen = Vec::new();
+                wait_for(&set.rx, &mut seen, |e| {
+                    matches!(e, Event::StateApplied { generation: 1, .. })
+                });
+                let y = (0..20).flat_map(|_| set.block()).collect();
+                let ack = set.link.region.ack().load(Ordering::Acquire);
+                assert_eq!(
+                    set.finalize(ack),
+                    RenderVerdict::Clean,
+                    "{from_end} before the end"
+                );
+                y
+            })
+            .collect();
+        assert!(
+            renders.iter().all(|y| *y == renders[0]),
+            "{from_end} before the end"
+        );
     }
-    assert_eq!(
-        verdict, pending,
-        "a restart on the last block needs another block"
-    );
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(
-        set.finalize(ack),
-        pending,
-        "still pending: no block ran, nothing forced"
-    );
 }

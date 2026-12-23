@@ -861,6 +861,10 @@ int32_t summoner_vst3_plugin_take_restart(summoner_vst3_plugin* p) noexcept {
     return p->handler.restart.exchange(0, std::memory_order_acq_rel);
 }
 
+int summoner_vst3_plugin_restart_raised(const summoner_vst3_plugin* p) noexcept {
+    return p->handler.restart.load(std::memory_order_acquire);
+}
+
 int summoner_vst3_controller_set_param(summoner_vst3_plugin* p, uint32_t id, double value) noexcept {
     return guarded([&] {
         if (!p->controller)

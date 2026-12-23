@@ -11,6 +11,15 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   the host program confirmed the whole pass. An `OfflineCancel` cancels it from any thread. A pass holds at most
   256 MiB of sound (`MAX_FRAMES`), has a limit on its time, and ends at once when its host program dies. It makes no
   promise of equal samples on every run for a plug-in that changes its latency while it plays.
+- `summoner_proc::Plugin::notice_waiting`: whether the plug-in raised something that the next `poll` will take. It has a
+  default (no), so an existing format crate still builds.
+
+### Fixed
+
+- A render waits while a plug-in changes its latency, from the block in which the plug-in asked, and no longer plays on
+  without it. So one song exports to the same bytes every time, and a change in a render's last blocks no longer refuses it.
+  Only a flag that can move the latency holds a render (`kLatencyChanged`, `kReloadComponent`, `kIoChanged`): a plug-in
+  that tells of new values in every block costs an export nothing.
 
 ## 0.4.3
 

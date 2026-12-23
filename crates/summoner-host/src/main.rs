@@ -225,6 +225,13 @@ fn parse_args(args: &[String]) -> Opts {
             #[cfg(feature = "test-hooks")]
             "--test-latency-no-cycle" => o.latency_no_cycle = true,
             #[cfg(feature = "test-hooks")]
+            "--test-render-settle-ms" => match next().parse() {
+                Ok(ms) => {
+                    chain::TEST_RENDER_SETTLE_MS.store(ms, std::sync::atomic::Ordering::Relaxed)
+                }
+                Err(_) => usage("--test-render-settle-ms wants a number"),
+            },
+            #[cfg(feature = "test-hooks")]
             "--test-slot-enabled" => o.slot_enabled.extend(parse_slot_enabled(&next())),
             #[cfg(feature = "test-hooks")]
             "--test-click-title-bar" => o.click_title_bar = true,

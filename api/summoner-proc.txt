@@ -196,6 +196,7 @@ pub fn summoner_proc::Plugin::host_set_pending(&self) -> bool {provided}
 pub fn summoner_proc::Plugin::host_set_with_edit_receipt(&self, plugin_id: u32, value: f32) -> core::result::Result<(f32, core::option::Option<u64>), summoner_proc::Error> {provided}
 pub fn summoner_proc::Plugin::latency(&self) -> u32
 pub fn summoner_proc::Plugin::name(&self) -> &str
+pub fn summoner_proc::Plugin::notice_waiting(&self) -> bool {provided}
 pub fn summoner_proc::Plugin::notices(&self) -> alloc::vec::Vec<alloc::string::String> {provided}
 pub fn summoner_proc::Plugin::open_editor(&self) -> bool {provided}
 pub fn summoner_proc::Plugin::param_count(&self) -> u32

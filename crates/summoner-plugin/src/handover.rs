@@ -46,6 +46,7 @@
 //! | `Cell::take()` | main | no (one `try_lock`) | no | after `announce`; `Ok` only in `OUT` |
 //! | `Cell::try_take(past_bound)` | main | no | no | after `announce`; one per pending take per turn, and every take once `Turn::may_wait()` is false |
 //! | `Cell::take_blocking(bound, poll, give_up)` | main | yes: polls, at most `give_up` (`TAKE_GIVE_UP`, 2 s) | no | after `announce`; only while `Turn::may_wait()`; on `Err`, `Turn::record_waits(1)` and the re-attempt path |
+//! | `Cell::settle_in_render(asked, RENDER_SETTLE)` | chain, **render sets only** | yes: polls, at most the limit | no | before `begin`; the request is cleared after `announce`, the new latency stored before `give_back` |
 //! | `Cell::give_back(guard)` | main | no | no | the guard from a take, the cycle done; the word is `OUT` |
 //! | `Turn::new / may_wait / record_waits / waits` | main | no | no | one `Turn` per main-loop turn; feed it every give-up and every `Attempt::waits` |
 //! | `ChainSide::default()` | built anywhere, owned by one chain thread | no | no | one per hosted slot, never shared |
@@ -96,6 +97,9 @@ pub const TAKE_HORIZON: std::time::Duration = std::time::Duration::from_secs(5);
 /// 30 s + 2 s + a 250 ms tick, so a legitimately slow offline block is never abandoned before the wedge detector
 /// could judge it.
 pub const TAKE_HORIZON_RENDER: std::time::Duration = std::time::Duration::from_secs(33);
+/// How long a render set's chain thread waits for the main thread's part of a latency change
+/// ([`Cell::settle_in_render`]): under the 30 s an offline block may take.
+pub const RENDER_SETTLE: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// The horizon for a chain of this role.
 pub fn take_horizon(render: bool) -> std::time::Duration {
@@ -344,6 +348,36 @@ impl<P> Cell<P> {
                 return Err(TakeError::NotOut(self.state()));
             }
             std::thread::sleep(poll);
+        }
+    }
+
+    /// **A render set's chain thread only**, before [`ChainSide::begin`]: wait until the main thread has done its part of
+    /// a latency change, so that the blocks the slot passes through never depend on the clock. With no block played in
+    /// between, a render holds the fade out, the rest of that block, and the fade back in, whatever the machine's load.
+    ///
+    /// `asked`: the plugin has asked for a change that the main thread has not announced. The main thread must clear that
+    /// request only after its [`Cell::announce`], and store the slot's new latency before its [`Cell::give_back`]. A live
+    /// chain never calls this: it has a deadline. False: `limit` ([`RENDER_SETTLE`]) passed, and the render goes on as a
+    /// live chain does. Mutation `mutant_render_runs_through_a_latency_change` (never waits).
+    #[cfg(not(loom))]
+    #[allow(clippy::disallowed_methods)]
+    pub fn settle_in_render(&self, asked: impl Fn() -> bool, limit: std::time::Duration) -> bool {
+        if cfg!(mutant_render_runs_through_a_latency_change) {
+            return true;
+        }
+        let start = std::time::Instant::now();
+        loop {
+            // The request before the word: a request seen cleared was announced first.
+            let asked = asked();
+            match self.state() {
+                HOSTED if asked => {}
+                OUT => {}
+                _ => return true,
+            }
+            if start.elapsed() >= limit {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_micros(100));
         }
     }
 }

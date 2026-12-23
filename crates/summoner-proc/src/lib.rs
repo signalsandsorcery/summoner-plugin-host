@@ -392,6 +392,12 @@ pub trait Plugin: Send + Sync {
     fn poll(&self) -> Notice {
         Notice::None
     }
+    /// The plugin raised something that may move its latency, and the next [`Plugin::poll`] will take it. Any thread, the chain thread too: must not
+    /// block, allocate or call the plugin. A render waits while it says yes, so that a latency change begins at the
+    /// block where the plugin asked for it, not where the message thread next looks. No by default.
+    fn notice_waiting(&self) -> bool {
+        false
+    }
     /// How many edits the plugin's own controller has made so far (a VST3 `performEdit`: its editor, or the plugin on
     /// its own). The host moves the slot's `childGen` when it moves. Message thread.
     fn edits(&self) -> u64 {

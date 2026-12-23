@@ -181,6 +181,38 @@ const UNPARK_POLL: Duration = Duration::from_millis(1);
 /// sent at the next poll after it switches.
 const UNPARK_FAST_FOR: Duration = Duration::from_millis(250);
 
+/// While a render plays, the message thread looks this often whether the render waits for it (`Chain::render_asks`): a
+/// plugin that asks for a change in many blocks costs a render this much each time, not a whole [`POLL`].
+const RENDER_POLL: Duration = Duration::from_millis(1);
+/// How long after a render's last block the message thread stays at [`RENDER_POLL`].
+const RENDER_FAST_FOR: Duration = Duration::from_millis(250);
+
+/// Whether a render plays: one of its chains took or finished a block a moment ago.
+#[derive(Default)]
+struct Rendering {
+    blocks: u64,
+    at: Option<Instant>,
+}
+
+impl Rendering {
+    fn now(&mut self, sh: &Shared) -> bool {
+        let blocks = sh
+            .all_chains()
+            .iter()
+            .filter(|c| c.render)
+            .fold(0u64, |n, c| {
+                n.wrapping_add(c.region.seq().load(Ordering::Acquire))
+                    .wrapping_add(c.region.ack().load(Ordering::Acquire))
+            });
+        if blocks != self.blocks {
+            self.blocks = blocks;
+            self.at = Some(Instant::now());
+        }
+        self.at.is_some_and(|t| t.elapsed() < RENDER_FAST_FOR)
+            && !cfg!(mutant_render_waits_for_the_tick)
+    }
+}
+
 /// Every pending unpark whose worker has applied it answered `chain.unparked`; whether one still waits.
 fn complete_unparks(sh: &Shared) -> bool {
     let chains = sh.all_chains();
@@ -224,6 +256,7 @@ fn poll_plugins(sh: &Shared) -> bool {
                 s.host_set_waiting.store(false, Ordering::SeqCst);
                 s.child_gen.fetch_add(1, Ordering::SeqCst);
             }
+            s.polling.store(true, Ordering::SeqCst);
             match p.poll() {
                 Notice::None => {}
                 Notice::Latency => any = true,
@@ -255,6 +288,7 @@ fn poll_plugins(sh: &Shared) -> bool {
                 // A notice a later slot raises: nothing this host acts on.
                 _ => {}
             }
+            s.polling.store(false, Ordering::SeqCst);
             any |= reactivation(sh, &c, k, &mut turn, unparking);
         }
         if any {
@@ -301,13 +335,11 @@ fn reactivation(
     }
     let mut pend = s.pending.lock().unwrap();
     if pend.is_none() {
-        if !s.restart_pending.swap(false, Ordering::SeqCst) {
+        if !s.restart_pending.load(Ordering::SeqCst) || !cell.announce() {
             return false;
         }
-        if !cell.announce() {
-            s.restart_pending.store(true, Ordering::SeqCst);
-            return false;
-        }
+        // Cleared after the announce: a render's chain thread waits while it is up (`Cell::settle_in_render`).
+        s.restart_pending.store(false, Ordering::SeqCst);
         let pt = PendingTake {
             announced: Instant::now(),
             forced: false,
@@ -534,6 +566,7 @@ pub fn message_thread(ops: Receiver<Posted>, sh: Arc<Shared>, own: Option<Arc<Ma
     let mut polled = Instant::now();
     // A slot watches an announced latency change ([`Notice::Awaiting`]): the plugins are polled at the watch's pace.
     let mut watching = false;
+    let mut rendering = Rendering::default();
     loop {
         // The fast re-check while an unpark younger than UNPARK_FAST_FOR waits (an older one: the plugins' cadence).
         let unparking = sh
@@ -544,6 +577,8 @@ pub fn message_thread(ops: Receiver<Posted>, sh: Arc<Shared>, own: Option<Arc<Ma
             && !cfg!(mutant_unpark_at_poll);
         let wait = if unparking {
             UNPARK_POLL
+        } else if rendering.now(&sh) {
+            RENDER_POLL
         } else if ui.windows.is_empty() {
             POLL
         } else {
@@ -644,7 +679,14 @@ pub fn message_thread(ops: Receiver<Posted>, sh: Arc<Shared>, own: Option<Arc<Ma
             } else {
                 every
             };
-            if polled.elapsed() >= every {
+            // A render that waits is answered at once.
+            let asked = sh.all_chains().iter().fold(false, |a, c| {
+                a | c.render_asks.swap(false, Ordering::AcqRel)
+            });
+            if asked && polled.elapsed() < every {
+                crate::chain::RENDER_LOOKS.fetch_add(1, Ordering::Relaxed);
+            }
+            if asked || polled.elapsed() >= every {
                 watching = poll_plugins(&sh);
                 // The arena's control-tick work, here on the message thread: blocks a chain thread dropped (an
                 // unwind) freed, and a reserve chunk mapped ahead of the next chain's need.
@@ -1308,6 +1350,8 @@ fn load(
             stalls: AtomicU64::new(0),
             misaligned: AtomicU64::new(0),
             restart_pending: AtomicBool::new(false),
+            polling: AtomicBool::new(false),
+            unsettled: AtomicBool::new(false),
             host_set_waiting: AtomicBool::new(false),
             unapplied: crate::chain::RateLimit::default(),
             pending: Mutex::new(None),
@@ -1509,6 +1553,7 @@ fn rebuild(sh: &Shared, key: u64, c: &ChainArc) {
         *s.pending.lock().unwrap() = None;
         *s.render_failure.lock().unwrap() = None;
         s.restart_pending.store(false, Ordering::SeqCst);
+        s.unsettled.store(false, Ordering::SeqCst);
         cells.push(SlotCell::new(d));
     }
     // The cells, the lines' table and the sides in the wired arena (message thread).
@@ -1618,9 +1663,9 @@ fn finalize_render(sh: &Shared, pass: codec::FinalizeRender) -> codec::RenderVer
     let Some(c) = sh.chain(pass.chain_key).filter(|c| c.render) else {
         return RenderVerdict::WrongChain;
     };
-    let Some(cells) = c.cells.lock().unwrap().clone() else {
+    if c.cells.lock().unwrap().is_none() {
         return RenderVerdict::WrongChain;
-    };
+    }
     // The worker publishes ack after its DSP and restart writes. No later block may be
     // posted until the host has received this reply.
     if pass.last_ack <= c.render_ack_floor.load(Ordering::Relaxed)
@@ -1637,28 +1682,19 @@ fn finalize_render(sh: &Shared, pass: codec::FinalizeRender) -> codec::RenderVer
             };
         }
     }
-    // The restart notices, read here (never left to the message thread's next poll). `--cfg
-    // mutant_finalize_ignores_restarts` (never in a normal build) skips them:
-    // `a_restart_on_the_last_block_is_pending_at_the_final_verdict` must fail.
-    if cfg!(mutant_finalize_ignores_restarts) {
-        return RenderVerdict::Clean;
-    }
-    for (k, s) in c.slots.iter().enumerate() {
-        let Some(p) = &s.plugin else { continue };
-        match p.poll() {
-            Notice::Reactivate => s.restart_pending.store(true, Ordering::SeqCst),
-            Notice::Latency => check_latency(sh, &c),
-            _ => {}
-        }
-        if s.restart_pending.load(Ordering::SeqCst)
-            || s.pending.lock().unwrap().is_some()
-            || cells[k].state() != handover::HOSTED
-        {
-            return RenderVerdict::Incomplete {
-                slot: k as u32,
-                reason: IncompleteTake::Pending,
-            };
-        }
+    // A request still open here came in the pass's last block: the chain thread waited for every earlier one before it
+    // played on. The pass holds all its frames, and the next one prepares the plugin anew, so there is nothing to refuse.
+    // Only a wait that ran out makes the pass unfit. Mutation `mutant_finalize_ignores_the_wait`: not even that does.
+    if let Some(k) = c
+        .slots
+        .iter()
+        .position(|s| s.unsettled.load(Ordering::SeqCst))
+        && !cfg!(mutant_finalize_ignores_the_wait)
+    {
+        return RenderVerdict::Incomplete {
+            slot: k as u32,
+            reason: IncompleteTake::Pending,
+        };
     }
     RenderVerdict::Clean
 }
@@ -2277,7 +2313,10 @@ fn shutdown(sh: &Shared, id: u64) -> ! {
         ));
         // Corr keys ignored, log.set applied and refused.
         counters.push_str(&format!(
-            "diag corr_ignored {} log_set_applied {} log_set_refused {}\n",
+            "render waits {} looks {}\n\
+             diag corr_ignored {} log_set_applied {} log_set_refused {}\n",
+            crate::chain::RENDER_WAITS.load(Ordering::Relaxed),
+            crate::chain::RENDER_LOOKS.load(Ordering::Relaxed),
             sh.corr_ignored.load(Ordering::Relaxed),
             sh.log_set_applied.load(Ordering::Relaxed),
             sh.log_set_refused.load(Ordering::Relaxed)

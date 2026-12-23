@@ -37,6 +37,7 @@
 //! - state `RESTART=<n>;CYCLEMS=<ms>` (the host application's reactivation knob, as its test double has it): the
 //!   next poll asks the host to re-activate the slot (`restartComponent(kLatencyChanged)`); the cycle
 //!   brings it back fresh (lines and voices) at a delay, and a reported latency, of n frames, and takes ms (default 0);
+//!   with `;INBLOCK=<k>` the processor itself asks, inside its k-th block from then on;
 //! - parameters 4 (skip) and 5 (throw), past the 4 the double reports (as the host application's test double): >= 0.5
 //!   acks the block SKIPPED and silent (the host's, `Plugin::test_skip`), or makes it THREW and silent;
 //!   `exit-load="n"` exits n while the plugin is made (inside chain.load, after the hello); state `BLOCKMS=<ms>`: the next block takes that long
@@ -263,6 +264,8 @@ struct Inner {
     /// `REACTIVATE`: a re-activation is asked for (taken by poll), and how long it takes.
     reactivate_asked: AtomicBool,
     reactivate_ms: AtomicU64,
+    /// `INBLOCK=<n>`: the blocks until the processor itself asks (0: it does not).
+    ask_in: AtomicU64,
     /// `RESTART=<n>`: the delay (and latency) the next cycle brings the slot back at, plus one (0: none).
     restart_to: AtomicU64,
     /// The `xparams` values (f32 bits) and every parameter's parameter-tree order.
@@ -310,6 +313,7 @@ impl TestPlugin {
             latency: AtomicU32::new(cfg.latency),
             reactivate_asked: AtomicBool::new(false),
             reactivate_ms: AtomicU64::new(0),
+            ask_in: AtomicU64::new(0),
             restart_to: AtomicU64::new(0),
             cfg,
             notes: Notes::default(),
@@ -472,6 +476,7 @@ impl Plugin for TestPlugin {
             // `RESTART=<n>` and `CYCLEMS=<ms>`, as parts (the host application's reactivation knob).
             let mut restart = None;
             let mut cycle_ms = 0;
+            let mut in_block = 0;
             for part in blob.split(|b| *b == b';') {
                 if let Some(n) = part.strip_prefix(b"RESTART=").and_then(strict_u64) {
                     restart = Some(n.min(MAX_LINE));
@@ -479,11 +484,17 @@ impl Plugin for TestPlugin {
                 if let Some(ms) = part.strip_prefix(b"CYCLEMS=").and_then(strict_u64) {
                     cycle_ms = ms.min(60_000);
                 }
+                if let Some(n) = part.strip_prefix(b"INBLOCK=").and_then(strict_u64) {
+                    in_block = n;
+                }
             }
             if let Some(n) = restart {
                 self.0.reactivate_ms.store(cycle_ms, Ordering::Relaxed);
                 self.0.restart_to.store(n + 1, Ordering::Relaxed);
-                self.0.reactivate_asked.store(true, Ordering::Release);
+                self.0.ask_in.store(in_block, Ordering::Relaxed);
+                if in_block == 0 {
+                    self.0.reactivate_asked.store(true, Ordering::Release);
+                }
             }
             // `SLOWSET=<ms>` at the start or right after a ';' sleeps first (each one, in order).
             for at in (0..blob.len()).filter(|&i| blob[i..].starts_with(b"SLOWSET=")) {
@@ -558,6 +569,10 @@ impl Plugin for TestPlugin {
         } else {
             Notice::None
         }
+    }
+
+    fn notice_waiting(&self) -> bool {
+        self.0.reactivate_asked.load(Ordering::SeqCst)
     }
 
     /// No window in the test double: opening its "editor" is a user edit that moves the state.
@@ -673,6 +688,9 @@ impl Dsp for TestDsp {
             loop {
                 std::hint::spin_loop();
             }
+        }
+        if p.ask_in.load(Ordering::Relaxed) > 0 && p.ask_in.fetch_sub(1, Ordering::Relaxed) == 1 {
+            p.reactivate_asked.store(true, Ordering::SeqCst);
         }
         let once = p.block_once_ms.swap(0, Ordering::Relaxed);
         if once > 0 {

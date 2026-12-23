@@ -67,6 +67,10 @@ pub struct SlotEntry {
     /// The plugin asked to be re-activated and this slot's word was not `HOSTED` yet (a cycle still returning): kept
     /// for the next turn (message thread).
     pub restart_pending: AtomicBool,
+    /// The message thread is taking the plugin's notices: what it takes is in `restart_pending` before this is down.
+    pub polling: AtomicBool,
+    /// A render's wait for a latency change ran out, and blocks passed the plugin by: the pass is not written.
+    pub unsettled: AtomicBool,
     /// A host `param.set` left a value for the processor; the poll moves `child_gen` once the plugin says
     /// none waits ([`summoner_proc::Plugin::host_set_pending`]), so a capture after it reads the applied state.
     pub host_set_waiting: AtomicBool,
@@ -136,6 +140,26 @@ pub static TEST_SLOT_ENABLED: std::sync::OnceLock<Vec<(u32, bool, u64)>> =
 /// the chain's next block (a second handover with no plugin-only block between the two), deterministically.
 #[cfg(feature = "test-hooks")]
 pub static TEST_HOLD_AFTER_RETURN: AtomicBool = AtomicBool::new(false);
+
+/// `--test-render-settle-ms <n>` (test-hooks): how long a render waits for a latency change, instead of
+/// `handover::RENDER_SETTLE`; 0 leaves that.
+#[cfg(feature = "test-hooks")]
+pub static TEST_RENDER_SETTLE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// The blocks in which a render waited for the message thread, and the looks at the plugins that it made for those, ahead
+/// of its next tick (`--counters`). A live chain adds to neither.
+pub static RENDER_WAITS: AtomicU64 = AtomicU64::new(0);
+pub static RENDER_LOOKS: AtomicU64 = AtomicU64::new(0);
+
+/// How long a render waits for the message thread's part of a latency change.
+fn render_settle() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if let ms @ 1.. = TEST_RENDER_SETTLE_MS.load(Ordering::Relaxed) {
+        return Duration::from_millis(ms);
+    }
+    handover::RENDER_SETTLE
+}
 
 /// A re-activation's take in progress: when it was announced, and whether it was forced.
 #[derive(Clone, Copy, Debug)]
@@ -267,6 +291,8 @@ struct PendingUnpark {
 
 pub struct Chain {
     pub key: u64,
+    /// This render's chain thread waits for the message thread: it looks at the plugins at once, not at its next poll.
+    pub render_asks: AtomicBool,
     pub geo: Geometry,
     pub rate: f64,
     pub region: Region,
@@ -388,6 +414,7 @@ impl Chain {
                 .and_then(|_| std::env::var_os("HOME"))
                 .map(std::path::PathBuf::from),
             render,
+            render_asks: AtomicBool::new(false),
             render_ack_floor: AtomicU64::new(0),
             reported_latency: AtomicU32::new(0),
             stop: AtomicBool::new(false),
@@ -1075,6 +1102,35 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
             else {
                 continue;
             };
+            // A render has no deadline: it waits for the message thread's part of a latency change, so how many blocks
+            // pass through never depends on the machine's load.
+            if c.render {
+                let waits = std::cell::Cell::new(false);
+                let settled = cell.settle_in_render(
+                    // In the order the message thread moves a request on: the plugin's own flag, the poll that takes
+                    // it, the slot's flag. Read the other way round, a request could slip past. Mutation
+                    // `mutant_render_deaf_until_the_poll`: the slot's flag alone.
+                    || {
+                        let asked = (!cfg!(mutant_render_deaf_until_the_poll)
+                            && plugin.notice_waiting())
+                            || entry.restart_pending.load(Ordering::SeqCst);
+                        if asked || cell.state() == handover::OUT {
+                            c.render_asks.store(true, Ordering::Release);
+                            if !waits.replace(true) {
+                                RENDER_WAITS.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        // A look that runs now is waited for, but needs no asking.
+                        asked
+                            || (!cfg!(mutant_render_deaf_until_the_poll)
+                                && entry.polling.load(Ordering::SeqCst))
+                    },
+                    render_settle(),
+                );
+                if !settled {
+                    entry.unsettled.store(true, Ordering::SeqCst);
+                }
+            }
             // The handover word decides whether the plugin runs and how its output mixes with the bypass signal.
             let mut begun = sides[k].begin(cell);
             // The enabled fader acts only while the handover's mix is the plugin's alone: a re-activation handover in

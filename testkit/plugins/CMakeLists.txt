@@ -322,7 +322,8 @@ if(DEFINED SUMMONER_VST3_SDK_ROOT)
   # wide14 / wide41 / wide26 = the quad fixture with 1 in / 4 out, 4 in / 1 out, 2 in / 6 out (asymmetric buses).
   # sidechain / refusesetup = the gain (kind 1): default channels over two buses each way; a refused first
   # setupProcessing (clean-room pins of the VST3 load-time setup and default channel count).
-  foreach(fix hang badstate needsnote knobs statectl ctxmidi editor atexit titles fpcr params quad wide14 wide41 wide26
+  # moves = an effect whose latency changes at a fixed place in the song, for renders that must not depend on time.
+  foreach(fix hang badstate needsnote knobs moves statectl ctxmidi editor atexit titles fpcr params quad wide14 wide41 wide26
           sidechain refusesetup)
     string(TOUPPER ${fix} FIX)
     set(t summoner-lab-${fix})

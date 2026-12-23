@@ -43,6 +43,15 @@
 // The component state "EDIT=<id>:<v>[,<v>...]" (values in millionths; applied, the DSP core untouched): the controller
 // edits parameter <id> to each value in turn, beginEdit / performEdit / endEdit each, from setComponentState (a
 // plugin's own edit, as its editor would make one).
+// MOVES (SUMMONER_LAB_FIXTURE_MOVES): an effect that halves its input and changes its latency at a fixed place in the
+// song, as a plugin with look-ahead does when its mode is automated. The component state
+// "MOVE=<frame>:<frames>:<ms>:<how>" (decimal): each time the block that holds project frame <frame> is played, the latency
+// goes from 0 to <frames>, or back to 0; it takes effect at the next activation, which takes <ms>. How the host hears of
+// it: 0 = inside that block (the processor tells its controller, which raises restartComponent (kLatencyChanged)); any
+// other number = that many ms later, from a thread of the plugin's own.
+// A fifth number, ":<flags>", is raised together with kLatencyChanged, in one call.
+// The component state "NAG=<flags>": every block raises restartComponent (<flags>), as a plugin that tells of a preset or
+// a meter does (4 = kParamValuesChanged, 16 = kParamTitlesChanged); its latency stays.
 // The controller's chunk is "SASC", 1, kind, then parameters 0 and 1's normalized values as f64.
 // The component state "OUT=<millionths>" (applied, the DSP core untouched): the processor's next block writes one
 // output parameter change, parameter 1 to that value at offset 0 (a plugin moving its own parameter).
@@ -159,6 +168,9 @@ const FUID kControllerId = SUMMONER_LAB_FUID(0x43, 0x43);
 #elif defined(SUMMONER_LAB_FIXTURE_EDITOR)
 // Its own controller class: this controller has an editor view.
 const FUID kControllerId = SUMMONER_LAB_FUID(0x43, 0x45);
+#elif defined(SUMMONER_LAB_FIXTURE_MOVES)
+// Its own controller class: this controller passes the processor's word on.
+const FUID kControllerId = SUMMONER_LAB_FUID(0x43, 0x4D);
 #elif defined(SUMMONER_LAB_FIXTURE_ATEXIT)
 const FUID kControllerId = SUMMONER_LAB_FUID(0x43, 0x46);
 #elif defined(SUMMONER_LAB_FIXTURE_TITLES)
@@ -325,6 +337,11 @@ public:
         if (state)
             ++activations_;
 #endif
+#if defined(SUMMONER_LAB_FIXTURE_MOVES)
+        std::this_thread::sleep_for(std::chrono::milliseconds(moveMs_.load()));
+        if (state)
+            std::fill(std::begin(line_), std::end(line_), std::vector<float>(moved_.load()));
+#endif
 #if defined(SUMMONER_LAB_FIXTURE_FPCR)
         if (state) {
             fpActiveFpcr_ = labFpcr();
@@ -341,7 +358,61 @@ public:
         return r;
     }
 
+#if defined(SUMMONER_LAB_FIXTURE_MOVES)
+    uint32 PLUGIN_API getLatencySamples() SMTG_OVERRIDE { return moved_.load(); }
+
+    // The state "MOVE=..." or "NAG": true if it is one.
+    bool readMove(const std::vector<uint8_t>& bytes) {
+        const std::string s(bytes.begin(), bytes.end());
+        unsigned at = 0, frames = 0, ms = 0, how = 0, flags = 0;
+        if (std::sscanf(s.c_str(), "NAG=%9u", &flags) == 1) {
+            nag_ = int32(flags);
+            return true;
+        }
+        if (std::sscanf(s.c_str(), "MOVE=%9u:%9u:%9u:%9u:%9u", &at, &frames, &ms, &how, &flags) < 4)
+            return false;
+        moveFlags_ = int32(flags) | kLatencyChanged;
+        moveMs_ = std::min(ms, 10000u);
+        moveTo_ = std::min(frames, 8192u);
+        moveHow_ = std::min(how, 10000u);
+        moveAt_ = int64(at);
+        return true;
+    }
+
+    // The block's sound, half as loud and as late as the latency it was activated with; then the change, if it is here.
+    void move(const ProcessData& data, float** out, int32 channels, uint32_t frames) {
+        if (const int32 flags = nag_.load(); flags != 0)
+            sendTextMessage(std::to_string(flags).c_str());
+        for (int32 c = 0; c < channels && c < 2; ++c)
+            for (uint32_t f = 0; f < frames; ++f) {
+                float x = out[c][f] * 0.5f;
+                if (!line_[c].empty())
+                    std::swap(x, line_[c][(linePos_ + f) % line_[c].size()]);
+                out[c][f] = x;
+            }
+        linePos_ += frames;
+        const ProcessContext* pc = data.processContext;
+        const int64 at = moveAt_.load();
+        if (pc == nullptr || at < pc->projectTimeSamples || at >= pc->projectTimeSamples + int64(frames))
+            return;
+        moved_ = moved_.load() == 0 ? moveTo_.load() : 0;
+        if (const uint32_t ms = moveHow_.load(); ms == 0)
+            sendTextMessage(std::to_string(moveFlags_.load()).c_str());
+        else
+            std::thread([self = IPtr<LabProcessor>(this), ms] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+                self->sendTextMessage(std::to_string(self->moveFlags_.load()).c_str());
+            }).detach();
+    }
+
+    std::vector<float> line_[2];
+    uint64_t linePos_ = 0;
+    std::atomic<int64> moveAt_{-1};
+    std::atomic<int32> nag_{0}, moveFlags_{kLatencyChanged};
+    std::atomic<uint32_t> moved_{0}, moveTo_{0}, moveMs_{0}, moveHow_{0};
+#else
     uint32 PLUGIN_API getLatencySamples() SMTG_OVERRIDE { return core_->latency(); }
+#endif
 
     tresult PLUGIN_API process(ProcessData& data) SMTG_OVERRIDE {
 #if defined(SUMMONER_LAB_FIXTURE_FPCR)
@@ -488,6 +559,9 @@ public:
             t.projectTimeSamples = pc->projectTimeSamples;
             b.transport = &t;
         }
+#if defined(SUMMONER_LAB_FIXTURE_MOVES)
+        move(data, out.channelBuffers32, out.numChannels, frames);
+#endif
         core_->process(b);  // the hostile core may throw from here, as a misbehaving plugin does
 #if defined(SUMMONER_LAB_FIXTURE_CTXMIDI)
         if (data.outputParameterChanges != nullptr && outPending_.exchange(false)) {
@@ -535,6 +609,10 @@ public:
             outPending_.store(true);
             return kResultOk;
         }
+#endif
+#if defined(SUMMONER_LAB_FIXTURE_MOVES)
+        if (readMove(bytes))
+            return kResultOk;
 #endif
         return core_->setState(bytes.data(), bytes.size()) ? kResultOk : kResultFalse;
     }
@@ -701,6 +779,15 @@ public:
         releaseActivationRaises();
         return LabControllerBase::terminate();
     }
+
+#if defined(SUMMONER_LAB_FIXTURE_MOVES)
+    // The processor's restart flags, on the thread that sent them.
+    tresult receiveText(const char8* text) SMTG_OVERRIDE {
+        if (componentHandler)
+            componentHandler->restartComponent(std::atoi(text));
+        return kResultOk;
+    }
+#endif
 
     tresult PLUGIN_API initialize(FUnknown* context) SMTG_OVERRIDE {
         const tresult r = LabControllerBase::initialize(context);
@@ -1077,6 +1164,14 @@ using namespace sas::lab::vst3;
 #define SUMMONER_LAB_FIXTURE_CLASS SUMMONER_LAB_NAME
 #define SUMMONER_LAB_FIXTURE_CREATE (createProcessor<false, false, 0, 0, false, false>)
 #define SUMMONER_LAB_FIXTURE_VARIANT 0x42
+#define SUMMONER_LAB_SUB "Fx"
+#elif defined(SUMMONER_LAB_FIXTURE_MOVES)
+// The hostile core's harmless class, its latency moving at a place in the song (the header's MOVES).
+#define SUMMONER_LAB_FIXTURE 1
+#define SUMMONER_LAB_NAME "Summoner Lab Moves"
+#define SUMMONER_LAB_FIXTURE_CLASS SUMMONER_LAB_NAME
+#define SUMMONER_LAB_FIXTURE_CREATE (createProcessor<false, false, 0, 0, false, false>)
+#define SUMMONER_LAB_FIXTURE_VARIANT 0x4D
 #define SUMMONER_LAB_SUB "Fx"
 #elif defined(SUMMONER_LAB_FIXTURE_STATECTL)
 // The gain (kind 1), its controller keeping its chunk (getState returns the last one set).

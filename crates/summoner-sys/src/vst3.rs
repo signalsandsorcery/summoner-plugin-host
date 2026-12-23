@@ -216,6 +216,7 @@ unsafe extern "C" {
     fn summoner_vst3_plugin_process(p: *mut RawPlugin, b: *const RawBlock) -> i32;
     fn summoner_vst3_plugin_latency(p: *mut RawPlugin) -> u32;
     fn summoner_vst3_plugin_take_restart(p: *mut RawPlugin) -> i32;
+    fn summoner_vst3_plugin_restart_raised(p: *const RawPlugin) -> i32;
     fn summoner_vst3_plugin_edit_count(p: *mut RawPlugin) -> u64;
     fn summoner_vst3_controller_set_param(p: *mut RawPlugin, id: u32, value: f64) -> i32;
     fn summoner_vst3_plugin_flush_outputs(p: *mut RawPlugin) -> i32;
@@ -456,6 +457,7 @@ impl Module {
         check_msg(rc, &err)?;
         let ptr = NonNull::new(out).ok_or_else(|| Error::Failed("no instance".into()))?;
         Ok(Instance {
+            alive: Arc::new(()),
             raw: Arc::new(Raw {
                 ptr,
                 rt: std::sync::Mutex::new(None),
@@ -498,15 +500,30 @@ impl Drop for Raw {
     }
 }
 
+/// The `restartComponent` flags that the plugin raised and nobody has taken yet ([`Instance::restart_flag`]). It keeps
+/// the plugin alive, so it is dropped where the [`Instance`] is.
+pub struct RestartFlag(Arc<Raw>);
+
+impl RestartFlag {
+    /// The flags (`RestartFlags`), 0 for none. Any thread: one atomic read, no lock and no call into the plugin.
+    pub fn raised(&self) -> i32 {
+        // SAFETY: `raw` is live; the shim reads one atomic of its own record.
+        unsafe { summoner_vst3_plugin_restart_raised(self.0.ptr.as_ptr()) }
+    }
+}
+
 /// A created plugin: its component, processor and controller, message-thread side.
 pub struct Instance {
     raw: Arc<Raw>,
+    /// Shared with this instance's one [`Processor`], and with nothing else.
+    alive: Arc<()>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
 /// A prepared plugin, chain-thread side: [`Processor::process`]. Dropping it releases the plugin.
 pub struct Processor {
     raw: Arc<Raw>,
+    _alive: Arc<()>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -577,7 +594,7 @@ impl Instance {
         max_notes: u32,
         offline: bool,
     ) -> Result<Processor, Error> {
-        if Arc::strong_count(&self.raw) > 1 {
+        if self.processor_alive() {
             return Err(Error::Failed("a processor is still alive".into()));
         }
         // The process call's state in wired memory the shim lays out (a refused wire leaves it usable, counted by
@@ -614,6 +631,7 @@ impl Instance {
         r?;
         Ok(Processor {
             raw: self.raw.clone(),
+            _alive: self.alive.clone(),
             _not_sync: PhantomData,
         })
     }
@@ -639,9 +657,9 @@ impl Instance {
         }
     }
 
-    /// A Processor holds the only other clone of the shared handle.
+    /// A Processor holds the only other clone of the token.
     fn processor_alive(&self) -> bool {
-        std::sync::Arc::strong_count(&self.raw) > 1
+        Arc::strong_count(&self.alive) > 1
     }
 
     /// The plugin's latency in samples (`IAudioProcessor::getLatencySamples`).
@@ -662,6 +680,11 @@ impl Instance {
     pub fn take_restart(&self) -> i32 {
         // SAFETY: `raw` is live.
         unsafe { summoner_vst3_plugin_take_restart(self.raw.ptr.as_ptr()) }
+    }
+
+    /// A look at whether [`Instance::take_restart`] has something to take, for any thread.
+    pub fn restart_flag(&self) -> RestartFlag {
+        RestartFlag(self.raw.clone())
     }
 
     /// `IEditController::setParamNormalized`: the host's value of parameter `id`, told to the controller.

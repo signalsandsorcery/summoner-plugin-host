@@ -61,6 +61,7 @@ pub const summoner_plugin::handover::HOSTED: u32 = 0
 pub const summoner_plugin::handover::K_LATENCY_CHANGED: u32 = _
 pub const summoner_plugin::handover::Mix::PLUGIN: summoner_plugin::handover::Mix = _
 pub const summoner_plugin::handover::OUT: u32 = 3
+pub const summoner_plugin::handover::RENDER_SETTLE: core::time::Duration = _
 pub const summoner_plugin::handover::RETURNING: u32 = 4
 pub const summoner_plugin::handover::TAKE_GIVE_UP: core::time::Duration = _
 pub const summoner_plugin::handover::TAKE_HORIZON: core::time::Duration = _
@@ -94,6 +95,7 @@ pub fn summoner_plugin::handover::Cell::force(&self) -> core::result::Result<(),
 pub fn summoner_plugin::handover::Cell::give_back(&self, g: runecraft_core::rt_lock::WiredLockGuard<'_, P>) -> bool
 pub fn summoner_plugin::handover::Cell::into_inner(self) -> P
 pub fn summoner_plugin::handover::Cell::new(p: P) -> summoner_plugin::handover::Cell<P>
+pub fn summoner_plugin::handover::Cell::settle_in_render(&self, asked: impl core::ops::function::Fn() -> bool, limit: core::time::Duration) -> bool
 pub fn summoner_plugin::handover::Cell::state(&self) -> u32
 pub fn summoner_plugin::handover::Cell::take(&self) -> core::result::Result<runecraft_core::rt_lock::WiredLockGuard<'_, P>, summoner_plugin::handover::TakeError>
 pub fn summoner_plugin::handover::Cell::take_blocking(&self, bound: core::time::Duration, poll: core::time::Duration, give_up: core::time::Duration) -> core::result::Result<summoner_plugin::handover::Taken<'_, P>, summoner_plugin::handover::TakeError>

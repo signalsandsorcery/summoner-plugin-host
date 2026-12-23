@@ -130,6 +130,8 @@ int summoner_vst3_plugin_process(summoner_vst3_plugin* p, const summoner_vst3_bl
 uint32_t summoner_vst3_plugin_latency(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 // IComponentHandler::restartComponent flags since the last call (exchanged with 0).
 int32_t summoner_vst3_plugin_take_restart(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+// 1 while flags wait for summoner_vst3_plugin_take_restart. Any thread; one atomic read, nothing is taken.
+int summoner_vst3_plugin_restart_raised(const summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 // performEdit's edits: how many the controller made so far (any thread; the message thread's poll), and
 // the chain thread's lock-free pop of the oldest one not yet taken (1 and *id, *value; 0 when there is none).
 uint64_t summoner_vst3_plugin_edit_count(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;

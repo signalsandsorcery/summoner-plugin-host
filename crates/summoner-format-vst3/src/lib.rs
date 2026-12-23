@@ -39,7 +39,9 @@ use summoner_proto::layout::{
     BF_BAR_START_VALID, BF_LOOP_POINTS_VALID, BF_LOOPING, BF_PLAYING, BF_RECORDING,
 };
 use summoner_sys::bundle::{self, Bundle, Format};
-use summoner_sys::vst3::{self as sys, Buses, Instance, Module, Note, ParamInfo, Point, Processor};
+use summoner_sys::vst3::{
+    self as sys, Buses, Instance, Module, Note, ParamInfo, Point, Processor, RestartFlag,
+};
 
 /// The widest main bus hosted: a `SpeakerArrangement` is a 64-bit mask, so no VST3 bus is wider. Each bus
 /// channel gets a real buffer (the block's channel, or a spare line past the block's width): never a null pointer.
@@ -117,6 +119,7 @@ struct Pending {
 struct Inner {
     /// The message-thread side (the chain thread owns its own [`Processor`]).
     inst: Mutex<Instance>,
+    restart: RestartFlag,
     /// The latency as last read on the message thread (at load, prepare and every state), so the chain thread never
     /// calls into the plugin for it.
     latency: AtomicU32,
@@ -325,6 +328,7 @@ fn load_why(d: &desc::Description, ch_in: u32, ch_out: u32) -> Result<Vst3Plugin
         active_latency: AtomicU32::new(u32::MAX),
         watch: Mutex::new(restart_watch::LatencyWatch::default()),
         held_restart: AtomicI32::new(0),
+        restart: inst.restart_flag(),
         inst: Mutex::new(inst),
         name: classes[i].name.clone(),
         params,
@@ -608,6 +612,18 @@ impl Plugin for Vst3Plugin {
             }
             restart_watch::Step::Moved => Notice::Reactivate,
         }
+    }
+
+    fn notice_waiting(&self) -> bool {
+        // Only what can move the latency: a plugin may tell of new values in every block, and nothing waits for those.
+        // Mutation `mutant_every_flag_holds_a_render`: any flag does.
+        let holds = if cfg!(mutant_every_flag_holds_a_render) {
+            -1
+        } else {
+            LATENCY_CHANGED | RELOAD_COMPONENT | IO_CHANGED
+        };
+        // The held ones too: those that the host's own cycle kept for the next poll (`settle_after_cycle`).
+        (self.0.restart.raised() | self.0.held_restart.load(Ordering::Acquire)) & holds != 0
     }
 
     fn edits(&self) -> u64 {
