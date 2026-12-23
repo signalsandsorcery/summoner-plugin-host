@@ -382,14 +382,14 @@ pub field summoner::supervisor::Event::EditorGone::key: u64
 pub field summoner::supervisor::Event::EditorGone::slot: u32
 pub field summoner::supervisor::Event::EditorUnavailable::key: u64
 pub field summoner::supervisor::Event::EditorUnavailable::slot: u32
-pub field summoner::supervisor::Event::EditsDropped::edits: alloc::vec::Vec<(u32, u64)>
-pub field summoner::supervisor::Event::EditsDropped::key: u64
-pub field summoner::supervisor::Event::EditsDropped::plugin: alloc::string::String
-pub field summoner::supervisor::Event::EditsDropped::slot: u32
 pub field summoner::supervisor::Event::EditorWindow::incarnation: u64
 pub field summoner::supervisor::Event::EditorWindow::key: u64
 pub field summoner::supervisor::Event::EditorWindow::slot: u32
 pub field summoner::supervisor::Event::EditorWindow::window: summoner_proto::codec::EditorWindow
+pub field summoner::supervisor::Event::EditsDropped::edits: alloc::vec::Vec<(u32, u64)>
+pub field summoner::supervisor::Event::EditsDropped::key: u64
+pub field summoner::supervisor::Event::EditsDropped::plugin: alloc::string::String
+pub field summoner::supervisor::Event::EditsDropped::slot: u32
 pub field summoner::supervisor::Event::HostRestarted::reason: summoner::supervisor::DownReason
 pub field summoner::supervisor::Event::HostRestarted::slots: alloc::vec::Vec<summoner::supervisor::RestartedSlot>
 pub field summoner::supervisor::Event::LatencyChanged::key: u64
