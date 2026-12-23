@@ -831,21 +831,24 @@ impl ChainState {
         let slot = r.slot(seq);
         let mut finite = true;
         let w0 = self.write;
-        for c in 0..2 {
-            let src = slot.output(c.min(r.geometry().ch_out as usize - 1));
-            let base = c * self.cap;
-            for (i, s) in src[..n].iter().enumerate() {
-                let v = f32::from_bits(s.load(Ordering::Relaxed));
-                finite &= v.is_finite();
-                self.fifo[base + ((w0 + i as u64) % self.cap as u64) as usize] = v;
-            }
+        // The block lies in the FIFO in at most two parts: up to its end, and from its start.
+        // Mutation `mutant_collect_no_wrap`: the second part goes one frame too far.
+        let at = (w0 % self.cap as u64) as usize;
+        let n = n.min(self.cap);
+        let (k, w) = (
+            n.min(self.cap - at),
+            usize::from(cfg!(mutant_collect_no_wrap)),
+        );
+        for (c, plane) in self.fifo.chunks_exact_mut(self.cap).enumerate() {
+            let src = &slot.output(c.min(r.geometry().ch_out as usize - 1))[..n];
+            finite &= load_plane(&mut plane[at..at + k], &src[..k]);
+            finite &= load_plane(&mut plane[w..w + n - k], &src[k..]);
         }
-        if !finite {
+        if !finite && !cfg!(mutant_collect_not_finite) {
             // A NaN or Inf never reaches a downstream node's state: the block is silence.
-            for c in 0..2 {
-                for i in 0..n {
-                    self.fifo[c * self.cap + ((w0 + i as u64) % self.cap as u64) as usize] = 0.0;
-                }
+            for plane in self.fifo.chunks_exact_mut(self.cap) {
+                plane[at..at + k].fill(0.0);
+                plane[..n - k].fill(0.0);
             }
             bump(&counters.non_finite, 1);
             bump(&counters.silenced, 1);
@@ -1056,9 +1059,9 @@ impl ChainState {
         if self.publishing && geo.ch_in > 0 {
             for c in 0..(geo.ch_in as usize).min(2) {
                 let src: &[f32] = if c == 0 { l } else { rr };
-                let dst = slot.input(c);
-                for i in 0..len {
-                    dst[v.offset + i].store(src[i].to_bits(), Ordering::Relaxed);
+                let dst = &slot.input(c)[v.offset..v.offset + len];
+                for (d, x) in dst.iter().zip(&src[..len]) {
+                    d.store(x.to_bits(), Ordering::Relaxed);
                 }
             }
         }
@@ -1626,6 +1629,16 @@ pub(crate) fn for_each_event_ranged(
         t += seg;
         p = start;
     }
+}
+
+/// A piece of a slot's plane into `dst`. Whether every sample is finite.
+#[inline]
+fn load_plane(dst: &mut [f32], src: &[AtomicU32]) -> bool {
+    for (d, s) in dst.iter_mut().zip(src) {
+        *d = f32::from_bits(s.load(Ordering::Relaxed));
+    }
+    // Every sample is looked at, without a branch: this one a compiler turns into vectors, the atomic loads above not.
+    dst.iter().fold(true, |ok, v| ok & v.is_finite())
 }
 
 /// The ring: after the group's last level has run, a new value in `hub[g]` (Release) and one
