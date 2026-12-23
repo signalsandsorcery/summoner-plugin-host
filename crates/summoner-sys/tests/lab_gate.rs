@@ -175,6 +175,10 @@ fn gate_child() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the file-access recorder needs the macOS loader (DYLD_INSERT_LIBRARIES)"
+)]
 fn every_refusal_is_made_before_any_bundle_is_opened_and_touches_only_the_lab() {
     if lab_plugins::absent(
         "every_refusal_is_made_before_any_bundle_is_opened_and_touches_only_the_lab",
@@ -480,7 +484,12 @@ fn the_pinned_root_takes_only_a_pins_bytes() {
     }
 
     // One changed byte in a bundle file.
-    let plist = gain.join("Contents/Info.plist");
+    // A file of the bundle: Linux bundles have no Info.plist, so there the module itself.
+    let plist = gain.join(if cfg!(target_os = "linux") {
+        "Contents/x86_64-linux/summoner-lab-gain.so"
+    } else {
+        "Contents/Info.plist"
+    });
     let orig = std::fs::read(&plist).unwrap();
     let mut changed = orig.clone();
     *changed.last_mut().unwrap() ^= 1;

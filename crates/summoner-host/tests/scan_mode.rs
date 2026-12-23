@@ -252,6 +252,10 @@ fn hello_scan_scanned_shutdown_for_the_lab_gain_vst3_and_au() {
         ("vst3", ScanFormat::Vst3, "vst3/summoner-lab-gain.vst3"),
         ("au", ScanFormat::Au, "au/summoner-lab-gain.component"),
     ] {
+        // Audio Units are macOS only.
+        if format == ScanFormat::Au && !cfg!(target_os = "macos") {
+            continue;
+        }
         let mut c = ScanChild::spawn(name, &[], false);
         let h = c.hello();
         assert_eq!(h.host.as_str(), "native");
@@ -789,6 +793,10 @@ fn form_b_with_0_1_and_many_classes_is_byte_equal_to_the_cores_encoder() {
             50,
         ),
     ] {
+        // Audio Units are macOS only.
+        if format == ScanFormat::Au && !cfg!(target_os = "macos") {
+            continue;
+        }
         let mut c =
             ScanChild::spawn_env(name, &[], false, &[("SUMMONER_TEST_SCAN_REPEAT", repeat)]);
         c.hello();
@@ -903,6 +911,10 @@ fn a_validation_failures_discovered_classes_travel_in_form_b_only() {
             "au/summoner-lab-badstate.component",
         ),
     ] {
+        // Audio Units are macOS only.
+        if format == ScanFormat::Au && !cfg!(target_os = "macos") {
+            continue;
+        }
         for offered in [true, false] {
             let mut c = ScanChild::spawn(&format!("{name}-{offered}"), &[], false);
             c.hello();
@@ -1074,6 +1086,10 @@ fn the_cores_supervisor_records_an_oversized_scanned_as_an_engine_fault_not_a_st
 /// Through the FFI crate's `set_thread_qos_utility`: the probe's thread runs at QoS utility, read back
 /// by `summoner_sys::qos` and said on stderr, which the summoner supervisor captures. A real scan of the lab's gain.
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "a thread quality class is macOS only"
+)]
 fn the_probe_thread_runs_at_qos_utility() {
     if lab_plugins::absent("the_probe_thread_runs_at_qos_utility") {
         return;

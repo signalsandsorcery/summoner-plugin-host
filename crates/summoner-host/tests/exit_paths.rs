@@ -15,7 +15,7 @@
 // The host over a unix socket on fd 3 (socketpairs, descriptor passing, process groups): unix only. The
 // Windows host is driven through the supervisor (the other tests) and tests/windows_*.rs.
 #![cfg(unix)]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod common;
 
@@ -111,6 +111,15 @@ fn sockets() -> BTreeSet<u32> {
     s
 }
 
+/// Another descriptor of this process's open socket `n`. (`/dev/fd/<n>` cannot be opened for a socket on Linux.)
+fn another(n: u32) -> std::io::Result<std::os::fd::OwnedFd> {
+    let n = i32::try_from(n).expect("a descriptor");
+    // SAFETY: `n` is one of `sockets()`, held by the running rig; it is borrowed for this one call.
+    #[allow(unsafe_code)]
+    let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(n) };
+    fd.try_clone_to_owned()
+}
+
 /// The child's exit status, as the supervisor's reaper reports it.
 fn exited(rig: &mut Rig) -> String {
     match rig.wait(|e| matches!(e, Event::ChildExited { .. })) {
@@ -137,14 +146,7 @@ fn eof_with_a_live_chain_exits_0_without_static_destructors() {
     // keeps its own descriptors; only the child's reads end.
     let ends: Vec<UnixStream> = ours
         .iter()
-        .filter_map(|n| {
-            std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(format!("/dev/fd/{n}"))
-                .ok()
-        })
-        .map(|f| UnixStream::from(std::os::fd::OwnedFd::from(f)))
+        .map(|n| UnixStream::from(another(*n).expect("a dup of the socket")))
         .collect();
     let t = Instant::now();
     for s in &ends {
@@ -195,14 +197,10 @@ fn o1_parent_role() {
     let keepers: Vec<String> = sockets()
         .difference(&before)
         .filter_map(|n| {
-            let f = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(format!("/dev/fd/{n}"))
-                .ok()?;
+            let f = another(*n).ok()?;
             let k = std::process::Command::new("/bin/sleep")
                 .arg("120")
-                .stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(f)))
+                .stdin(std::process::Stdio::from(f))
                 .spawn()
                 .ok()?;
             Some(k.id().to_string())

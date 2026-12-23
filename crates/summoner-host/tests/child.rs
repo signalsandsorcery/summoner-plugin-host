@@ -254,9 +254,13 @@ fn a_latency_change_the_plugin_raises_on_its_own_is_applied_and_reaches_the_core
     }
     // With the file-access recorder and without it: the interposer's cost must not change the
     // shape. Each run asserts the bounded transition itself; the lengths are printed (a cycle may fall a block apart).
-    let recorded = latency_later_run(true);
+    // The recorder is macOS's own (DYLD_INSERT_LIBRARIES).
+    if cfg!(target_os = "macos") {
+        let recorded = latency_later_run(true);
+        println!("transition: {recorded} blocks recorded");
+    }
     let bare = latency_later_run(false);
-    println!("transition: {recorded} blocks recorded, {bare} bare");
+    println!("transition: {bare} blocks bare");
 }
 
 /// One run of the test above; returns the transition's length in blocks (after its own assertions).
@@ -266,7 +270,7 @@ fn latency_later_run(recorded: bool) -> usize {
     let bundle = lab_plugins::at("vst3/summoner-lab-hostile.vst3");
     let fswatch = lab_plugins::at("libsummoner_lab_fswatch.dylib");
     assert!(
-        bundle.is_dir() && fswatch.is_file(),
+        bundle.is_dir() && (!recorded || fswatch.is_file()),
         "tools/build-plugins.sh"
     );
     let dir = scratch("latency-later");
