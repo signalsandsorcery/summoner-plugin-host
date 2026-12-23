@@ -13,6 +13,8 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   promise of equal samples on every run for a plug-in that changes its latency while it plays.
 - `summoner_proc::Plugin::notice_waiting`: whether the plug-in raised something that the next `poll` will take. It has a
   default (no), so an existing format crate still builds.
+- `summoner_rt::rt::ChainState::set_live_note`: one note beside the chain's event list, held until it is taken back,
+  whether or not the clock runs. The event list owns its own keys: a key it holds is not struck twice.
 
 ### Fixed
 

@@ -570,6 +570,12 @@ pub struct ChainState {
     clock_tag: u8,
     /// The notes the chain holds: note-ons sent, not yet sent their note-off ([`HeldNotes`]).
     held: HeldNotes,
+    /// The live note asked for, until it is staged or taken back ([`ChainState::set_live_note`]).
+    live_want: Option<[u8; 2]>,
+    /// The live note the chain holds: its key, until its note-off or a scheduled event of that key.
+    live_key: Option<u8>,
+    /// Take the held live note back at the next visit.
+    live_end: bool,
     /// the range owning a deferred end edge. No edge transfers to a different range.
     ranged_loop: Option<(u64, u64)>,
     /// Reached the exclusive end at the last piece's end; release before the next running piece.
@@ -642,6 +648,9 @@ impl ChainState {
             sent: vec![f32::NAN.to_bits(); n_params].into_boxed_slice(),
             clock_tag: ChainState::FRESH_TAG,
             held: HeldNotes::default(),
+            live_want: None,
+            live_key: None,
+            live_end: false,
             ranged_loop: None,
             wrap_pending: false,
             chase_skipped: 0,
@@ -682,6 +691,19 @@ impl ChainState {
     #[inline]
     pub fn held(&self) -> &HeldNotes {
         &self.held
+    }
+
+    /// A note beside the chain's event list, `[key, velocity]` on channel 0, whether or not the clock runs: the next
+    /// visit that publishes strikes it at its first frame and it is held until this is called again. `None` ends it,
+    /// and a new note ends the one before.
+    ///
+    /// The event list goes first: a key it already holds is not struck, and an event of the live note's key ends the
+    /// live note and owns the key from there. A release of the event list's notes ([`Visit::release`], a loop's wrap)
+    /// leaves the live note held.
+    #[inline]
+    pub fn set_live_note(&mut self, note: Option<[u8; 2]>) {
+        self.live_want = note.map(|[key, velocity]| [key & 0x7f, velocity.clamp(1, 127)]);
+        self.live_end = note.is_some() || self.live_key.is_some();
     }
 
     /// The natural-wrap chases skipped past [`MAX_CHASED_EDGES`] since the state was made.
@@ -1079,6 +1101,9 @@ impl ChainState {
         if v.release {
             self.release_midi(r, v.offset, !v.playing, counters);
         }
+        if self.live_end {
+            self.stage_live(r, v.offset, counters);
+        }
         if v.playing {
             let (d, eps) = chase_frames(v.sample_rate);
             // rule 2 (b)-(d): an explicit edge chases at this visit's first frame, if the node has an index.
@@ -1225,9 +1250,39 @@ impl ChainState {
         self.stage_midi(r, offset, e, counters);
     }
 
+    /// The live note's change at this visit's first frame. Its end is never lost (a block that does not publish carries
+    /// it); its start waits for a block that publishes, and is dropped if it is taken back first.
+    #[inline]
+    fn stage_live(&mut self, r: &Region, offset: usize, counters: &AudioCounters) {
+        if let Some(key) = self.live_key.take() {
+            self.stage_midi(r, offset, [0x80, key, 0], counters);
+        }
+        if let Some([key, velocity]) = self.live_want {
+            if !self.publishing {
+                return;
+            }
+            self.live_want = None;
+            if !self.held.is_held(0, key) {
+                self.stage_midi(r, offset, [0x90, key, velocity], counters);
+                self.live_key = self.held.is_held(0, key).then_some(key);
+            }
+        }
+        self.live_end = false;
+    }
+
     /// The one MIDI admission/staging/carry path, shared by explicit edges and ranged wraps.
     #[inline]
     fn stage_midi(&mut self, r: &Region, offset: usize, e: Event3, counters: &AudioCounters) {
+        // An event of the live note's key: the key is the event list's from here, a note-on struck again.
+        if let Some(key) = self.live_key
+            && matches!(e[0], 0x80 | 0x90)
+            && e[1] & 0x7f == key
+        {
+            self.live_key = None;
+            if e[0] == 0x90 && e[2] != 0 {
+                self.stage_midi(r, offset, [0x80, key, 0], counters);
+            }
+        }
         if !self.held.admit(e) {
             return;
         }
@@ -1252,6 +1307,11 @@ impl ChainState {
     fn release_midi(&mut self, r: &Region, offset: usize, stopped: bool, counters: &AudioCounters) {
         // Clear before staging: a same-key note-on at this offset must be a fresh trigger.
         let mut released = std::mem::take(&mut self.held);
+        // The live note is not the event list's: it stays held.
+        if let Some(key) = self.live_key {
+            released.admit([0x80, key, 0]);
+            self.held.sent([0x90, key, 1]);
+        }
         let steps = released.release(stopped, |e| self.stage_midi(r, offset, e, counters));
         self.chase_stats.release_steps += steps;
     }

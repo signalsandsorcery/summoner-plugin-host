@@ -358,6 +358,7 @@ pub fn summoner_rt::ChainState::n_params(&self) -> usize
 pub fn summoner_rt::ChainState::new(instance: u64, depth: u8, n_params: usize, max_block: usize, declick: u32) -> summoner_rt::rt::ChainState
 pub fn summoner_rt::ChainState::next_seq(&self) -> u64
 pub fn summoner_rt::ChainState::set_clock_tag(&mut self, tag: u8)
+pub fn summoner_rt::ChainState::set_live_note(&mut self, note: core::option::Option<[u8; 2]>)
 pub fn summoner_rt::ChainState::suspend(&mut self)
 pub fn summoner_rt::ChainState::visit(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters) -> bool
 pub fn summoner_rt::ChainState::visit_chased(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters, chase: &summoner_rt::rt::Chase<'_>) -> bool
@@ -500,6 +501,7 @@ pub fn summoner_rt::rt::ChainState::n_params(&self) -> usize
 pub fn summoner_rt::rt::ChainState::new(instance: u64, depth: u8, n_params: usize, max_block: usize, declick: u32) -> summoner_rt::rt::ChainState
 pub fn summoner_rt::rt::ChainState::next_seq(&self) -> u64
 pub fn summoner_rt::rt::ChainState::set_clock_tag(&mut self, tag: u8)
+pub fn summoner_rt::rt::ChainState::set_live_note(&mut self, note: core::option::Option<[u8; 2]>)
 pub fn summoner_rt::rt::ChainState::suspend(&mut self)
 pub fn summoner_rt::rt::ChainState::visit(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters) -> bool
 pub fn summoner_rt::rt::ChainState::visit_chased(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters, chase: &summoner_rt::rt::Chase<'_>) -> bool
