@@ -1246,6 +1246,28 @@ pub enum WorkgroupRoute {
     NoJoin,
 }
 
+/// One slot's hand, in [`Event::HandTurns`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HandTurn {
+    /// The chain.
+    pub key: u64,
+    /// The slot.
+    pub slot: u32,
+    /// The turns ended since the last word (0: none).
+    pub ended: u64,
+    /// One of them told a new value (false: the plugin said nothing, whatever its state did).
+    pub valued: bool,
+    /// The child's generation at the end of the last one: a state read at or above it holds the turn.
+    pub child_gen: u64,
+    /// A hand is turning something now.
+    pub held: bool,
+}
+
+/// How often the generations are asked for while an editor is open and the child tells a hand's turns: a turn is read
+/// this soon after the hand lets go. (Else [`Config::poll_interval`].)
+const HAND_POLL: Duration = Duration::from_millis(250);
+
 #[derive(Clone, Debug)]
 /// What the supervisor tells control.
 #[non_exhaustive]
@@ -1430,6 +1452,12 @@ pub enum Event {
     Moved {
         /// (key, slot, child generation) of each moved slot.
         slots: Vec<(u64, u32, u64)>,
+    },
+    /// A hand in plugins' windows (a child that tells them, protocol 4.3): each slot whose turn ended or whose hand began
+    /// or left since the last word. Sent before any state read it belongs to.
+    HandTurns {
+        /// The slots.
+        slots: Vec<HandTurn>,
     },
     /// A save burst's answer. `fresh`: (key, slot, child gen, blob) read within the budget. `stale`: moved slots not
     /// read (no answer in time, refused, past the byte budget, a 3.2 child's), still moved. `too_large`: (key, slot,
@@ -1715,6 +1743,7 @@ pub struct ControlCounters {
     /// The live child's `hello` protocol (`major << 16 | minor`; 0 before a verified hello). A minor of
     /// 2 or more takes `SlotDesc.enabled` and `slot.setEnabled`.
     pub(crate) child_protocol: AtomicU32,
+    pub(crate) child_hand_turns: AtomicBool,
     /// Not in telemetry (tests and logs): `EditorOpen` commands dropped because the chain is a render set (a render
     /// chain never opens an editor) or is not hosted.
     pub(crate) editor_opens_refused: AtomicU64,
@@ -1945,6 +1974,11 @@ impl ControlCounters {
     /// N4 (not in the telemetry layout; for tests and logs): children that exited 2 before their `hello` was verified.
     pub fn child_usage_exits(&self) -> u64 {
         self.child_usage_exits.load(Ordering::Acquire)
+    }
+
+    /// Whether the live child tells the turns of a hand in its windows ([`Event::HandTurns`]).
+    pub fn child_hand_turns(&self) -> bool {
+        self.child_hand_turns.load(Ordering::Acquire)
     }
 
     /// The live child's `hello` protocol (`major << 16 | minor`; 0 before a verified hello). A minor of
@@ -2267,6 +2301,8 @@ enum Pending {
     Generations {
         burst: Option<u64>,
     },
+    /// The generations asked for as a window closed, with its `editor.closed`: the turns told before the state.
+    TurnsAtClose(Box<Frame>),
     Receipt,
     FinalizeRender {
         incarnation: u64,
@@ -2373,6 +2409,10 @@ struct SlotEntry {
     state: Option<SlotState>,
     applied: bool,
     child_gen: u64,
+    /// The hand's turns this instance has told, and whether it was in one; from 0 with every load.
+    turns: u64,
+    valued_turns: u64,
+    turn_held: bool,
     /// The child generation of the last completed read: a slot with `child_gen != read_gen` has moved.
     read_gen: u64,
     editor_open: bool,
@@ -2479,6 +2519,8 @@ struct Child {
     hello_ok: bool,
     param_edit_receipts: bool,
     finalize_render: bool,
+    /// It tells the turns of a hand in its windows.
+    hand_turns: bool,
     /// When the unverified `hello` becomes a no-blame kill (the hello's send time + [`Config::hello_deadline`]).
     hello_by: Duration,
     /// The hello's send, in real time (the round trip is measured whatever the configured clock).
@@ -2641,6 +2683,10 @@ impl Supervisor {
                         .saturating_sub(self.now())
                         .max(Duration::from_millis(1)),
                 );
+            }
+            // A respawn is due on time, not at the next tick.
+            if let Some(at) = self.respawn_at {
+                wait = wait.min(at.saturating_sub(self.now()).max(Duration::from_millis(1)));
             }
             // A respawn is due on time, not at the next tick.
             if let Some(at) = self.respawn_at {
@@ -2867,6 +2913,7 @@ impl Supervisor {
             hello_ok: false,
             param_edit_receipts: false,
             finalize_render: false,
+            hand_turns: false,
             hello_by: now + self.cfg.hello_deadline,
             hello_sent: std::time::Instant::now(),
             spawn_started,
@@ -2914,9 +2961,16 @@ impl Supervisor {
     }
 
     fn load_chain(&mut self, key: u64) {
-        let Some(ch) = self.chains.get(&key) else {
+        let Some(ch) = self.chains.get_mut(&key) else {
             return;
         };
+        // A new instance counts its turns from 0. Mutation `mutant_turns_survive_load`: the old count stays.
+        for s in &mut ch.slots {
+            if !cfg!(mutant_turns_survive_load) {
+                (s.turns, s.valued_turns) = (0, 0);
+            }
+            s.turn_held = false;
+        }
         let spec = ch.spec.clone();
         let flags = region_flags(spec.role);
         let (region, fd) = match Region::create(spec.geometry, key, self.cfg.sample_rate, flags) {
@@ -3331,6 +3385,9 @@ impl Supervisor {
                         state: None,
                         applied: false,
                         child_gen: 0,
+                        turns: 0,
+                        valued_turns: 0,
+                        turn_held: false,
                         read_gen: 0,
                         editor_open: false,
                         has_editor: true,
@@ -3645,7 +3702,7 @@ impl Supervisor {
                     s.editor_open = true;
                     s.editor_seen = true;
                 }
-                self.next_poll = now + self.cfg.poll_interval;
+                self.next_poll = now + self.poll_every();
                 self.request(
                     kind::EDITOR_OPEN,
                     &codec::EditorRef::new(key, Some(slot), guard_reset),
@@ -4025,6 +4082,10 @@ impl Supervisor {
                     let _ = reply.try_send(verdict.ok_or(FinalizeError::Stale));
                 }
                 Some(Pending::Generations { burst }) => self.on_generations(&f, burst),
+                Some(Pending::TurnsAtClose(closed)) => {
+                    self.on_generations(&f, None);
+                    self.on_editor_closed(*closed);
+                }
                 Some(Pending::StateGet { key, slot, burst }) => {
                     self.on_state_get(&f, key, slot, burst)
                 }
@@ -4369,20 +4430,20 @@ impl Supervisor {
                 }
             }
             kind::EDITOR_CLOSED => {
-                if let Ok(m) = f.meta_as::<codec::EditorClosed>() {
-                    self.read_arrived(m.chain_key, m.slot, m.child_gen, f.blob, None, None);
-                    // the window is gone (a close the host application did not ask for included: the close button).
-                    if let Some(s) = self
-                        .chains
-                        .get_mut(&m.chain_key)
-                        .and_then(|c| c.slots.get_mut(m.slot as usize))
-                    {
-                        s.editor_open = false;
-                        self.emit(Event::EditorClosed {
-                            key: m.chain_key,
-                            slot: m.slot,
-                        });
-                    }
+                // A turn that ended with the window is told before its state: a read that came first would be taken for a
+                // change with no hand in it. Mutation `mutant_close_before_turns`: the state first.
+                if self.child.as_ref().is_some_and(|c| c.hand_turns && !c.dead)
+                    && !cfg!(mutant_close_before_turns)
+                {
+                    self.request(
+                        kind::STATE_GENERATIONS,
+                        &serde_json::json!({}),
+                        &[],
+                        Vec::new(),
+                        Pending::TurnsAtClose(Box::new(f)),
+                    );
+                } else {
+                    self.on_editor_closed(f);
                 }
             }
             kind::EDITOR_AVAILABILITY => {
@@ -4778,6 +4839,10 @@ impl Supervisor {
             c.param_edit_receipts =
                 m.confirms_param_edit_receipts(self.cfg.request_param_edit_receipts);
             c.finalize_render = m.finalize_render;
+            c.hand_turns = m.tells_hand_turns();
+            self.counters
+                .child_hand_turns
+                .store(c.hand_turns, Ordering::Release);
             // Send -> verified, and posix_spawn's start -> verified (the budgets, 100 ms warm and 500 ms cold,
             // are asserted in the timing suite).
             let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
@@ -5094,13 +5159,34 @@ impl Supervisor {
             return;
         };
         let mut moved = Vec::new();
+        let mut hands = Vec::new();
+        let tells = self.child.as_ref().is_some_and(|c| c.hand_turns);
         for e in m.slots.iter().take(16_384) {
-            if let Some(s) = self
-                .chains
-                .get_mut(&e.chain_key)
-                .and_then(|c| c.slots.get_mut(e.slot as usize))
-                && e.child_gen != s.child_gen
-            {
+            let Some(chain) = self.chains.get_mut(&e.chain_key) else {
+                continue;
+            };
+            // Only of the instance the chain has now: an answer from before its load tells the old one's turns.
+            let tells = tells && chain.loaded;
+            let Some(s) = chain.slots.get_mut(e.slot as usize) else {
+                continue;
+            };
+            // A count that went back is a new count: neither fewer turns nor new ones.
+            let ended = e.turns.saturating_sub(s.turns);
+            if tells && (e.turns, e.turn_held) != (s.turns, s.turn_held) {
+                if ended > 0 || e.turn_held != s.turn_held {
+                    hands.push(HandTurn {
+                        key: e.chain_key,
+                        slot: e.slot,
+                        ended,
+                        valued: e.valued_turns.is_none_or(|v| v > s.valued_turns),
+                        child_gen: e.turn_gen,
+                        held: e.turn_held,
+                    });
+                }
+                (s.turns, s.turn_held) = (e.turns, e.turn_held);
+                s.valued_turns = e.valued_turns.unwrap_or(0);
+            }
+            if e.child_gen != s.child_gen {
                 // An editor the generations poll found open marks the slot's movement as the user's.
                 s.editor_seen |= e.editor_open;
                 s.child_gen = e.child_gen;
@@ -5121,8 +5207,62 @@ impl Supervisor {
         if !moved.is_empty() {
             self.emit(Event::Moved { slots: moved });
         }
+        if !hands.is_empty() {
+            self.emit(Event::HandTurns { slots: hands });
+        }
         if burst.is_some() {
             self.pump_burst();
+        }
+    }
+
+    /// `editor.closed`: the window is gone (a close the host application did not ask for included: the close button), with
+    /// the authoritative state.
+    fn on_editor_closed(&mut self, f: Frame) {
+        let Ok(m) = f.meta_as::<codec::EditorClosed>() else {
+            return;
+        };
+        self.read_arrived(m.chain_key, m.slot, m.child_gen, f.blob, None, None);
+        if let Some(s) = self
+            .chains
+            .get_mut(&m.chain_key)
+            .and_then(|c| c.slots.get_mut(m.slot as usize))
+        {
+            s.editor_open = false;
+            self.emit(Event::EditorClosed {
+                key: m.chain_key,
+                slot: m.slot,
+            });
+        }
+    }
+
+    /// The generations poll's period while an editor is open.
+    fn poll_every(&self) -> Duration {
+        match &self.child {
+            Some(c) if c.hand_turns => self.cfg.poll_interval.min(HAND_POLL),
+            _ => self.cfg.poll_interval,
+        }
+    }
+
+    /// No window is open and none was a moment ago, so nobody asks for the generations any more: no hand is left in a
+    /// turn. (The child says so itself; this holds also where its word did not come.)
+    fn hands_off(&mut self) {
+        let mut slots = Vec::new();
+        for (&key, ch) in &mut self.chains {
+            for (i, s) in ch.slots.iter_mut().enumerate() {
+                if std::mem::take(&mut s.turn_held) {
+                    slots.push(HandTurn {
+                        key,
+                        slot: i as u32,
+                        ended: 0,
+                        valued: false,
+                        child_gen: 0,
+                        held: false,
+                    });
+                }
+            }
+        }
+        if !slots.is_empty() {
+            self.emit(Event::HandTurns { slots });
         }
     }
 
@@ -5806,8 +5946,10 @@ impl Supervisor {
             .chains
             .values()
             .any(|ch| ch.slots.iter().any(|s| s.editor_open));
-        if (open || now < self.poll_until) && now >= self.next_poll {
-            self.next_poll = now + self.cfg.poll_interval;
+        if !open && now >= self.poll_until {
+            self.hands_off();
+        } else if now >= self.next_poll {
+            self.next_poll = now + self.poll_every();
             self.request(
                 kind::STATE_GENERATIONS,
                 &serde_json::json!({}),
@@ -6603,6 +6745,9 @@ impl Supervisor {
                 bytes = *bytes
             ),
             Event::Moved { slots } => rec!(self, Level::Trace, "bridge.moved", slots = slots.len()),
+            Event::HandTurns { slots } => {
+                rec!(self, Level::Trace, "bridge.handTurns", slots = slots.len())
+            }
             Event::Burst { token, .. } => {
                 rec!(self, Level::Debug, "bridge.burst", token = *token)
             }

@@ -6,6 +6,7 @@
 // - Every attached / onSize is counted in the shared LabEditorState, which the controller's chunk reports.
 // - holdMs: the next attached() holds the calling (main) thread that long (an editor holding the main thread).
 // - crashNext: the next attached() aborts (a crash inside an editor op is attributed to it).
+// - knob: a press and a release in it edit the first parameter, as a plugin's own knob does.
 // - sasLabResize asks the host to resize it (IPlugFrame::resizeView), as a plugin's own resize does.
 #import <AppKit/AppKit.h>
 
@@ -20,6 +21,24 @@
 #include <thread>
 
 using namespace Steinberg;
+
+// The view's box: with a knob, a press and a release are the plugin's own edit.
+@interface SummonerLabBox : NSView
+@property(nonatomic) LabEditorState* state;
+@end
+@implementation SummonerLabBox
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+    return YES;
+}
+- (void)mouseDown:(NSEvent*)event {
+    if (self.state->knob)
+        self.state->knob(self.state->controller, true);
+}
+- (void)mouseUp:(NSEvent*)event {
+    if (self.state->knob)
+        self.state->knob(self.state->controller, false);
+}
+@end
 
 namespace {
 
@@ -45,7 +64,8 @@ public:
             return kResultFalse;
         CPluginView::attached(parent, type);
         NSView* host = (__bridge NSView*)parent;
-        mine_ = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, rect.getWidth(), rect.getHeight())];
+        mine_ = [[SummonerLabBox alloc] initWithFrame:NSMakeRect(0, 0, rect.getWidth(), rect.getHeight())];
+        mine_.state = st_;
         mine_.wantsLayer = YES;
         mine_.layer.backgroundColor = [NSColor colorWithCalibratedRed:0.2 green:0.4 blue:0.7 alpha:1.0].CGColor;
         mine_.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -105,7 +125,7 @@ public:
 
 private:
     LabEditorState* st_;
-    NSView* mine_ = nil;
+    SummonerLabBox* mine_ = nil;
 };
 
 }  // namespace

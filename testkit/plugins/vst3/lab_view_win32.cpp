@@ -1,12 +1,14 @@
 // The lab editor fixture's view on Windows (SUMMONER_LAB_FIXTURE_EDITOR): an IPlugView over the SDK's CPluginView
 // whose HWND is a plain child window filling the host's window, so the host's editor side can be tested with a real
-// view. A test plugin, not a product: no controls, nothing drawn but its background. The same behaviour as
+// view. A test plugin, not a product: at most one knob, nothing drawn but its background. The same behaviour as
 // lab_view.mm (macOS):
 //
 // - Its size starts at 320 x 200; it resizes (canResize) within 200 x 120 .. 1200 x 800 (checkSizeConstraint clamps).
 // - Every attached / onSize is counted in the shared LabEditorState, which the controller's chunk reports.
 // - holdMs: the next attached() holds the calling (main) thread that long (an editor holding the main thread).
 // - crashNext: the next attached() aborts (a crash inside an editor op is attributed to it).
+// - knob: a press and a release in it edit the first parameter, as a plugin's own knob does. knobLoop: the press follows the
+//   mouse in a message loop of its own, as many plugins do, so the host's loop never sees the release.
 // - sasLabResize asks the host to resize it (IPlugFrame::resizeView), as a plugin's own resize does.
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -28,6 +30,30 @@ using namespace Steinberg;
 namespace {
 
 constexpr int32 kMinW = 200, kMinH = 120, kMaxW = 1200, kMaxH = 800;
+
+LRESULT CALLBACK knobProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* s = reinterpret_cast<LabEditorState*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    switch (msg) {
+    case WM_LBUTTONDOWN:
+        s->knob(s->controller, true);
+        if (s->knobLoop) {
+            MSG m;
+            while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+                if (m.message == WM_LBUTTONUP) {
+                    s->knob(s->controller, false);
+                    break;
+                }
+                DispatchMessageW(&m);
+            }
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        s->knob(s->controller, false);
+        return 0;
+    default:
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+}
 
 class LabView final : public CPluginView {
 public:
@@ -51,6 +77,10 @@ public:
         // A system class (no class of its own to register or unregister with the module): a plain box.
         mine_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, rect.getWidth(), rect.getHeight(),
                                 static_cast<HWND>(parent), nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (mine_ != nullptr && st_->knob != nullptr) {
+            SetWindowLongPtrW(mine_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st_));
+            SetWindowLongPtrW(mine_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&knobProc));
+        }
         ++st_->attaches;
         if (st_->resetOnView) {
             st_->wasReset.store(1);  // the plugin "resets itself" as its editor opens (the guard's test)

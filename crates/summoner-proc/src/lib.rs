@@ -414,6 +414,11 @@ pub trait Plugin: Send + Sync {
     fn edits(&self) -> u64 {
         0
     }
+    /// How many edits the plugin's own controller has begun and ended so far (a VST3 `beginEdit` and `endEdit`): more
+    /// begun than ended while a hand is on a control. A format that tells neither answers `(0, 0)`. Message thread.
+    fn gestures(&self) -> (u64, u64) {
+        (0, 0)
+    }
     /// `chain.prepare`, on the message thread: a fresh chain-thread side for `rate` and `max_frames`.
     fn prepare(&self, rate: f64, max_frames: usize) -> Box<dyn Dsp>;
     /// [`Plugin::prepare`] for a chain of `role: render` when `offline` (render sets are created

@@ -189,6 +189,7 @@ pub fn summoner_proc::Plugin::editor_resize_hook(&self) -> core::option::Option<
 pub fn summoner_proc::Plugin::editor_source(&self) -> summoner_proc::EditorSource {provided}
 pub fn summoner_proc::Plugin::edits(&self) -> u64 {provided}
 pub fn summoner_proc::Plugin::edits_waiting(&self) -> bool {provided}
+pub fn summoner_proc::Plugin::gestures(&self) -> (u64, u64) {provided}
 pub fn summoner_proc::Plugin::get_state(&self) -> alloc::vec::Vec<u8>
 pub fn summoner_proc::Plugin::get_state_chunks(&self) -> core::result::Result<summoner_proc::Chunks, summoner_proc::Error> {provided}
 pub fn summoner_proc::Plugin::get_state_chunks_with_edit_receipt(&self) -> core::result::Result<(summoner_proc::Chunks, core::option::Option<u64>), summoner_proc::Error> {provided}

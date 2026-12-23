@@ -22,6 +22,12 @@ struct LabEditorState {
     // own, as a plugin that finishes an async preset load), so a restore made before it is undone by it.
     uint32_t reset2Ms = 0;
     std::atomic<uint32_t> wasReset{0};
+    // UIKNOB: the view is one knob: a press begins an edit of the first parameter and gives it the next of four
+    // values, the release ends the edit. Null: the view takes no part in a click.
+    void (*knob)(void* controller, bool down) = nullptr;
+    void* controller = nullptr;
+    // UIKNOBLOOP (Windows): the knob, following the mouse in a message loop of its own.
+    bool knobLoop = false;
 };
 
 // A new view (refcount 1, the caller's).

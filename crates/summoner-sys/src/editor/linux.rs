@@ -1,6 +1,9 @@
 //! Headless editor boundary: Linux (every call answers `Unsupported`).
 use std::ffi::{c_int, c_void};
 
+/// Whether this platform's windows count a hand's events.
+pub const COUNTS_HANDS: bool = false;
+
 /// An editor is not implemented on this platform.
 pub enum Editor {}
 
@@ -123,6 +126,16 @@ impl Editor {
 
     /// An editor window is unavailable on this platform.
     pub fn took_input(&self, _w: &Window) -> bool {
+        match *self {}
+    }
+
+    /// The counters of a hand's events in the window: this platform counts none.
+    pub fn set_hand(&self, _w: &mut Window, _hand: &std::sync::Arc<super::Hand>) {
+        match *self {}
+    }
+
+    /// Whether a mouse button is down now.
+    pub fn mouse_down(&self) -> bool {
         match *self {}
     }
 

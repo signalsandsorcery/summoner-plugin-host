@@ -219,6 +219,8 @@ unsafe extern "C" {
     fn summoner_vst3_plugin_restart_raised(p: *const RawPlugin) -> i32;
     fn summoner_vst3_plugin_edit_count(p: *mut RawPlugin) -> u64;
     fn summoner_vst3_plugin_edit_waiting(p: *const RawPlugin) -> i32;
+    fn summoner_vst3_plugin_edits_begun(p: *mut RawPlugin) -> u64;
+    fn summoner_vst3_plugin_edits_ended(p: *mut RawPlugin) -> u64;
     fn summoner_vst3_controller_set_param(p: *mut RawPlugin, id: u32, value: f64) -> i32;
     fn summoner_vst3_plugin_flush_outputs(p: *mut RawPlugin) -> i32;
     fn summoner_vst3_editor_create(
@@ -771,6 +773,16 @@ impl Instance {
     pub fn edit_count(&self) -> u64 {
         // SAFETY: `raw` is live; the shim reads an atomic.
         unsafe { summoner_vst3_plugin_edit_count(self.raw.ptr.as_ptr()) }
+    }
+
+    /// The edits the controller has begun and ended so far (`beginEdit`, `endEdit`).
+    pub fn gestures(&self) -> (u64, u64) {
+        let p = self.raw.ptr.as_ptr();
+        // SAFETY: `raw` is live; the shim reads two atomics. The ends first: an edit between the two reads looks open.
+        unsafe {
+            let ended = summoner_vst3_plugin_edits_ended(p);
+            (summoner_vst3_plugin_edits_begun(p), ended)
+        }
     }
 
     /// One entry per index the controller claims (`getParameterCount`), `None` where its `getParameterInfo` failed:

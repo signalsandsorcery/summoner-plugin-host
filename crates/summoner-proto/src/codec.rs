@@ -681,12 +681,27 @@ pub struct HelloReply {
     /// Whether the child accepted the parameter-edit receipt offer for this connection.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub param_edit_receipts: bool,
+    /// *(protocol 4.3; additive)* Whether this child tells the turns a hand makes in its editor windows
+    /// ([`GenEntry::turns`]). Absent reads false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hand_turns: bool,
 }
 
 /// 4.2 negotiates optional processor receipts on the control channel without changing the shared region.
 pub const PARAM_EDIT_RECEIPTS_PROTOCOL: u32 = (4 << 16) | 2;
 
+/// 4.3 adds the turns of a hand in a plugin's window to `state.generations`, all of them optional fields: the shared
+/// region is unchanged, an older host application ignores them, and an older child's absence reads as none.
+pub const HAND_TURNS_PROTOCOL: u32 = (4 << 16) | 3;
+
 impl HelloReply {
+    /// True when this child tells the turns of a hand ([`GenEntry::turns`]), as a compatible 4.3 or later peer.
+    pub fn tells_hand_turns(&self) -> bool {
+        self.hand_turns
+            && self.protocol >> 16 == HAND_TURNS_PROTOCOL >> 16
+            && (self.protocol & 0xffff) >= (HAND_TURNS_PROTOCOL & 0xffff)
+    }
+
     /// True for a mutually requested, confirmed capability on a compatible 4.2 or later peer.
     pub fn confirms_param_edit_receipts(&self, requested: bool) -> bool {
         requested
@@ -1640,6 +1655,20 @@ pub struct GenEntry {
     pub child_gen: u64,
     /// Whether the slot's editor is open.
     pub editor_open: bool,
+    /// *(protocol 4.3; additive, as the three below)* How many turns a hand has ended in the slot's window: one mouse
+    /// press to its release, one run of the wheel or of keys. It starts at 0 with each load. Absent (0): none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub turns: u64,
+    /// How many of `turns` told a new value. The others may have changed the state all the same (another page, a patch
+    /// chosen from a list), or nothing. Absent: not known, and every turn counts as one with a value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valued_turns: Option<u64>,
+    /// The child's generation at the end of the last turn: a state read at or above it holds the turn.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub turn_gen: u64,
+    /// Whether a hand is turning something now.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub turn_held: bool,
 }
 
 impl GenEntry {
@@ -1652,6 +1681,10 @@ impl GenEntry {
             slot,
             child_gen,
             editor_open,
+            turns: 0,
+            valued_turns: None,
+            turn_gen: 0,
+            turn_held: false,
         }
     }
 }
@@ -2756,6 +2789,48 @@ mod tests {
         assert_eq!(back.fan_slot, Some(3));
         let old: ChainLoad = serde_json::from_str(&absent).unwrap();
         assert_eq!(old.fan_slot, None);
+    }
+
+    /// The turns of a hand (4.3) are optional both ways: an older child's bytes read as none, an older application reads
+    /// a newer child's bytes as it always did, and a slot with no turn writes the bytes it always wrote.
+    #[test]
+    fn the_turns_of_a_hand_are_additive_both_ways() {
+        // What an application from before 4.3 reads.
+        #[derive(Debug, Default, PartialEq, Deserialize)]
+        #[serde(rename_all = "camelCase", default)]
+        struct OldEntry {
+            chain_key: u64,
+            slot: u32,
+            child_gen: u64,
+            editor_open: bool,
+        }
+        let mut e = GenEntry::new(7, 1, 9, true);
+        assert_eq!(
+            serde_json::to_string(&e).unwrap(),
+            r#"{"chainKey":7,"slot":1,"childGen":9,"editorOpen":true}"#
+        );
+        (e.turns, e.valued_turns, e.turn_gen, e.turn_held) = (3, Some(2), 8, true);
+        let new = serde_json::to_string(&e).unwrap();
+        let old: OldEntry = serde_json::from_str(&new).unwrap();
+        assert_eq!(
+            (old.chain_key, old.slot, old.child_gen, old.editor_open),
+            (7, 1, 9, true)
+        );
+        assert_eq!(serde_json::from_str::<GenEntry>(&new).unwrap(), e);
+        let from_old: GenEntry =
+            serde_json::from_str(r#"{"chainKey":7,"slot":1,"childGen":9,"editorOpen":true}"#)
+                .unwrap();
+        assert_eq!(from_old, GenEntry::new(7, 1, 9, true));
+        // The reply claims them by its flag and its protocol together.
+        let mut r: HelloReply = serde_json::from_str(r#"{"pid":1,"protocol":262146}"#).unwrap();
+        assert!(!r.tells_hand_turns());
+        r.hand_turns = true;
+        assert!(!r.tells_hand_turns(), "4.2");
+        r.protocol = HAND_TURNS_PROTOCOL;
+        assert!(r.tells_hand_turns());
+        assert_eq!(r.protocol >> 16, crate::layout::ABI_VERSION >> 16);
+        r.protocol = 5 << 16 | 3;
+        assert!(!r.tells_hand_turns());
     }
 
     #[test]

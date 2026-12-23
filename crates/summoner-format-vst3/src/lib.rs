@@ -655,6 +655,10 @@ impl Plugin for Vst3Plugin {
         self.0.inst.lock().unwrap().edit_count()
     }
 
+    fn gestures(&self) -> (u64, u64) {
+        self.0.inst.lock().unwrap().gestures()
+    }
+
     fn editor_create(&self) -> Option<(u32, u32, bool)> {
         self.0.inst.lock().unwrap().editor_create().ok()
     }

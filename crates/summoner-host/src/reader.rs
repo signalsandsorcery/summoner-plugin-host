@@ -185,7 +185,9 @@ pub fn reader_thread(
                         let mut msg = codec::HelloReply::default();
                         msg.pid = std::process::id();
                         msg.protocol = if m.param_edit_receipts {
-                            wire::PROTOCOL.max(codec::PARAM_EDIT_RECEIPTS_PROTOCOL)
+                            wire::PROTOCOL
+                                .max(codec::PARAM_EDIT_RECEIPTS_PROTOCOL)
+                                .max(codec::HAND_TURNS_PROTOCOL)
                         } else {
                             wire::PROTOCOL
                         };
@@ -196,6 +198,7 @@ pub fn reader_thread(
                         msg.wired_bytes = wired_bytes;
                         msg.unwired_bytes = unwired_bytes;
                         msg.finalize_render = true;
+                        msg.hand_turns = summoner_sys::editor::COUNTS_HANDS;
                         msg.param_edit_receipts = m.param_edit_receipts;
                         sh.param_edit_receipts
                             .store(msg.param_edit_receipts, Ordering::Release);

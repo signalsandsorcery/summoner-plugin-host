@@ -135,6 +135,9 @@ int summoner_vst3_plugin_restart_raised(const summoner_vst3_plugin* p) SUMMONER_
 // performEdit's edits: how many the controller made so far (any thread; the message thread's poll), and
 // the chain thread's lock-free pop of the oldest one not yet taken (1 and *id, *value; 0 when there is none).
 uint64_t summoner_vst3_plugin_edit_count(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+// beginEdit and endEdit so far (any thread).
+uint64_t summoner_vst3_plugin_edits_begun(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+uint64_t summoner_vst3_plugin_edits_ended(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 // IEditController::setParamNormalized (message thread: the host's values reach the controller).
 int summoner_vst3_controller_set_param(summoner_vst3_plugin* p, uint32_t id, double value) SUMMONER_NOEXCEPT;
 // The processor's output parameter changes since the last call, each id's last value per block, handed to the

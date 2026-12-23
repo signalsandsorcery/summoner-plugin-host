@@ -291,6 +291,35 @@ fn die() -> ! {
     std::process::abort()
 }
 
+/// `--hand-turns`' file and what it said as the double started.
+#[derive(Clone, Debug)]
+struct Hands {
+    file: std::path::PathBuf,
+    from: u64,
+}
+
+impl Hands {
+    fn new(file: std::path::PathBuf) -> Hands {
+        let mut h = Hands { file, from: 0 };
+        h.from = h.now().map_or(0, |n| n.0);
+        h
+    }
+
+    /// (turns since the start, held, the state's text, how many of the turns told no value; none: not said) as the file stands.
+    fn now(&self) -> Option<(u64, bool, String, Option<u64>)> {
+        let t = std::fs::read_to_string(&self.file).ok()?;
+        let mut w = t.split_whitespace();
+        let turns: u64 = w.next()?.parse().ok()?;
+        let held = w.next()? == "1";
+        Some((
+            turns.saturating_sub(self.from),
+            held,
+            w.next().unwrap_or("").to_string(),
+            w.next().and_then(|n| n.parse().ok()),
+        ))
+    }
+}
+
 #[derive(Default, Clone)]
 struct Opts {
     ignore_slot0: bool,
@@ -341,6 +370,10 @@ struct Opts {
     /// that long after the open: `editor.closed` + its state, with no `editor.close` from the host application. Later opens of that
     /// slot stay open.
     editor_user_close_ms: Option<u64>,
+    /// `--hand-turns <file>`: claims protocol 4.3's `handTurns`, and plays the hand the file tells on every slot whose
+    /// window is open: `<turns> <held 0|1> <state>` (the turns ended so far, whether one goes on, and the plugin's state
+    /// now), read at each generations poll. The double counts from what the file says as it starts, as a new child does.
+    hand_turns: Option<Hands>,
     /// `--editor-window-hwnd <n>`: answer `editor.open` as a host-embedding (Windows) child does, its receipt carrying
     /// `editorWindow: {"hwnd": n}` (protocol 4.1). Absent, the receipt is `{}` as every unix child's.
     editor_window_hwnd: Option<u64>,
@@ -756,6 +789,8 @@ struct Plugin {
     /// The accepted edits the state holds (`deliver-on-block` / `never-delivers` only; else `edit_seq`).
     applied_seq: AtomicU64,
     editor_open: AtomicBool,
+    /// `--hand-turns`: the turns told of this instance, the generation at the last one's end, and the text played last.
+    hand: Mutex<(u64, u64, String)>,
     /// `DRIFT`: the state moves by itself at every generations poll.
     drift: AtomicBool,
     /// `DRIFTGET`: the state moves by itself just before each `state.get` answers, its generation bumped with
@@ -792,6 +827,29 @@ struct Plugin {
     /// (protocol 3.7): the parameters `param.list` reports and `param.set` reaches, and their tree order.
     params: Vec<FakeParam>,
     orders: Vec<u32>,
+}
+
+impl Plugin {
+    /// The hand's play for this instance: what it changed is in the state and in the generation before it is told.
+    fn hand(&self, now: &(u64, bool, String, Option<u64>)) -> (u64, u64, bool) {
+        let open = self.editor_open.load(Ordering::SeqCst);
+        let mut h = self.hand.lock().unwrap();
+        if open {
+            if h.2 != now.2 {
+                h.2.clone_from(&now.2);
+                self.state
+                    .lock()
+                    .unwrap()
+                    .extend_from_slice(format!(";{}", now.2).as_bytes());
+                self.child_gen.fetch_add(1, Ordering::SeqCst);
+            }
+            if h.0 != now.0 {
+                h.0 = now.0;
+                h.1 = self.child_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            }
+        }
+        (h.0, h.1, open && now.1)
+    }
 }
 
 /// A reactivation whose take did not complete on its first attempt.
@@ -1189,6 +1247,10 @@ pub fn main() {
                 i += 1;
                 opts.editor_user_close_ms = args.get(i).and_then(|s| s.parse().ok());
             }
+            "--hand-turns" => {
+                i += 1;
+                opts.hand_turns = args.get(i).map(|f| Hands::new(f.into()));
+            }
             "--editor-window-hwnd" => {
                 i += 1;
                 opts.editor_window_hwnd = args.get(i).and_then(|s| s.parse().ok());
@@ -1504,6 +1566,12 @@ fn reader_thread(
                     } else {
                         protocol
                     };
+                    let hands = receipts && sh.opts.hand_turns.is_some();
+                    let protocol = if hands {
+                        protocol.max(codec::HAND_TURNS_PROTOCOL)
+                    } else {
+                        protocol
+                    };
                     sh.receipts.store(receipts, Ordering::SeqCst);
                     sh.said.store(protocol, Ordering::SeqCst);
                     // a 3.6 double wires its page in place and reports it, as the plugin-host child does.
@@ -1544,6 +1612,7 @@ fn reader_thread(
                                 msg.finalize_render = sh.opts.hello_protocol.is_none()
                                     && !matches!(script, HelloScript::Protocol(_));
                                 msg.param_edit_receipts = receipts;
+                                msg.hand_turns = hands;
                                 msg
                             },
                             &[],
@@ -1573,6 +1642,7 @@ fn reader_thread(
                 kind::LOG_SET => log_set(&sh, &w, id, &f, corr.as_deref()),
                 kind::STATE_GENERATIONS => {
                     let mut slots = Vec::new();
+                    let hand = sh.opts.hand_turns.as_ref().and_then(Hands::now);
                     for c in sh.chains.lock().unwrap().values() {
                         for (i, p) in c.plugins.iter().enumerate() {
                             // `DRIFT`: the plugin moves by itself (an LFO phase, a seed), its
@@ -1581,12 +1651,22 @@ fn reader_thread(
                                 p.state.lock().unwrap().extend_from_slice(b";d");
                                 p.child_gen.fetch_add(1, Ordering::SeqCst);
                             }
-                            slots.push(codec::GenEntry::new(
+                            let mut told = (0, 0, false);
+                            if let Some(h) = &hand {
+                                told = p.hand(h);
+                            }
+                            let mut e = codec::GenEntry::new(
                                 c.key,
                                 i as u32,
                                 p.child_gen.load(Ordering::SeqCst),
                                 p.editor_open.load(Ordering::SeqCst),
-                            ));
+                            );
+                            (e.turns, e.turn_gen, e.turn_held) = told;
+                            e.valued_turns = hand
+                                .as_ref()
+                                .and_then(|h| h.3)
+                                .map(|silent| e.turns.saturating_sub(silent));
+                            slots.push(e);
                         }
                     }
                     reply(
@@ -2051,6 +2131,7 @@ fn load(sh: &Arc<Shared>, w: &Writer, key: u64, m: codec::ChainLoad, objs: Vec<t
             refuse_after: attr(x, "refuse-after").and_then(|v| v.parse().ok()),
             applied_seq: AtomicU64::new(0),
             editor_open: AtomicBool::new(false),
+            hand: Mutex::default(),
             drift: AtomicBool::new(false),
             drift_get: AtomicBool::new(false),
             // `toolarge=<bytes>`: the slot starts as a `TOOLARGE=<bytes>` body would leave it (a test of
@@ -2901,6 +2982,10 @@ fn set_state(sh: &Shared, p: &Plugin, m: &codec::StateSet, body: Vec<u8>) -> boo
         {
             std::thread::sleep(Duration::from_millis(ms.min(60_000)));
         }
+    }
+    // As the plugin host: a state replaces the edits no block has taken yet.
+    for x in &p.params {
+        x.dirty.store(false, Ordering::SeqCst);
     }
     let mut restart: Option<u64> = None;
     let mut cycle_ms = 0u64;

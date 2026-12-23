@@ -12,19 +12,23 @@
 //!   inside its own call), and the host's status record names the plugin while the wait lasts.
 //! - [`Editor::load_from`] refuses, with the reason, a process with no interactive desktop (a service, session 0) and
 //!   one whose job forbids what a window needs (other processes' window handles, desktops, global atoms).
+//! - A hand's presses, wheel and key events are counted by a message hook on this one thread
+//!   ([`Editor::set_hand`]), so also those a plugin takes from the queue in a mouse loop or a menu of its own. No other
+//!   thread or process is hooked.
 //! - The process stays DPI-unaware: the system scales an editor's pixels on a high-DPI display.
 //!
 //! Main thread only: [`Editor`] is neither `Send` nor `Sync`, and every window belongs to the thread that loaded it.
-use std::cell::Cell;
+use super::Hand;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_void};
 use std::marker::PhantomData;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
-use windows_sys::Win32::Graphics::Gdi::COLOR_WINDOW;
+use windows_sys::Win32::Graphics::Gdi::{COLOR_WINDOW, MapWindowPoints};
 use windows_sys::Win32::System::JobObjects::{
     IsProcessInJob, JOB_OBJECT_UILIMIT_DESKTOP, JOB_OBJECT_UILIMIT_GLOBALATOMS,
     JOB_OBJECT_UILIMIT_HANDLES, JOBOBJECT_BASIC_UI_RESTRICTIONS, JobObjectBasicUIRestrictions,
@@ -34,8 +38,12 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::StationsAndDesktops::{
     GetProcessWindowStation, GetUserObjectInformationW, UOI_FLAGS, USEROBJECTFLAGS,
 };
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThreadId};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse as kb;
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+/// Whether this platform's windows count a hand's events ([`Editor::set_hand`]).
+pub const COUNTS_HANDS: bool = true;
 
 /// A user-resize hook, as the window calls it: phase 0 asks (it may change `*w`, `*h`; nonzero allows), phase 1 tells.
 pub type ResizeHook =
@@ -70,6 +78,10 @@ thread_local! {
     static ACTIVATE: Cell<bool> = const { Cell::new(true) };
     /// The state the last WM_NCCREATE took (so a failed create knows whether its box was handed over).
     static TAKEN: Cell<*const c_void> = const { Cell::new(std::ptr::null()) };
+    /// This thread's message hook, there while an editor window is open (null: none).
+    static HOOK: Cell<wm::HHOOK> = const { Cell::new(std::ptr::null_mut()) };
+    /// The editor window a hand used last: a press in a window of the plugin's own that belongs to none is this one's.
+    static LAST: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
 }
 
 /// One window's state, owned by the window (`GWLP_USERDATA`; freed at `WM_NCDESTROY`).
@@ -78,6 +90,7 @@ struct State {
     took_input: Cell<bool>,
     sizing: Cell<bool>,
     hook: Cell<Option<(ResizeHook, usize)>>,
+    hand: RefCell<Option<Arc<Hand>>>,
 }
 
 /// The window library: nothing to load on Windows (the backend is in this crate). Main thread only.
@@ -368,6 +381,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     COUNT.with(|c| c.set(c.get().saturating_sub(1)));
                 }
             }
+            if LAST.with(Cell::get) == hwnd {
+                LAST.with(|l| l.set(std::ptr::null_mut()));
+            }
+            if COUNT.with(Cell::get) == 0 {
+                let h = HOOK.with(|h| h.replace(std::ptr::null_mut()));
+                if !h.is_null() {
+                    // SAFETY: this thread's own hook, removed once.
+                    unsafe { wm::UnhookWindowsHookEx(h) };
+                }
+            }
         }
         wm::WM_CLOSE => {
             // Recorded, never passed on: the host closes the view first, then the window.
@@ -416,6 +439,65 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 fn is_input(msg: u32) -> bool {
     (wm::WM_KEYFIRST..=wm::WM_KEYLAST).contains(&msg)
         || (wm::WM_LBUTTONDOWN..=wm::WM_MOUSELAST).contains(&msg)
+}
+
+/// What a message is of a hand: a mouse press (`Some(true)`; the second one of a double click is one too), a turn of the
+/// wheel or a key (`Some(false)`), else nothing. A modifier key alone is nothing: it is held for a mouse turn.
+fn of_a_hand(msg: u32, wp: WPARAM) -> Option<bool> {
+    match msg {
+        wm::WM_LBUTTONDOWN
+        | wm::WM_LBUTTONDBLCLK
+        | wm::WM_RBUTTONDOWN
+        | wm::WM_RBUTTONDBLCLK
+        | wm::WM_MBUTTONDOWN
+        | wm::WM_MBUTTONDBLCLK
+        | wm::WM_XBUTTONDOWN
+        | wm::WM_XBUTTONDBLCLK => Some(true),
+        wm::WM_NCLBUTTONDOWN if cfg!(mutant_hand_counts_the_frame) => Some(true),
+        wm::WM_MOUSEWHEEL | wm::WM_MOUSEHWHEEL => Some(false),
+        wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN => (!matches!(
+            wp as u16,
+            kb::VK_SHIFT
+                | kb::VK_CONTROL
+                | kb::VK_MENU
+                | kb::VK_LWIN
+                | kb::VK_RWIN
+                | kb::VK_CAPITAL
+        ))
+        .then_some(false),
+        _ => None,
+    }
+}
+
+/// This thread's message hook: every message taken from its queue, by the pump or by a plugin's own loop, counted for the
+/// window it belongs to and passed on unchanged.
+unsafe extern "system" fn taken(code: c_int, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Only a message that leaves the queue: a plugin that only looks (PM_NOREMOVE) sees it again.
+    if code == wm::HC_ACTION as c_int
+        && (wp == wm::PM_REMOVE as usize || cfg!(mutant_hand_looks_count))
+    {
+        // SAFETY: WH_GETMESSAGE's lParam is the MSG just taken, live for this call.
+        let m = unsafe { &*(lp as *const wm::MSG) };
+        if let Some(press) = of_a_hand(m.message, m.wParam) {
+            count_for(editor_of(m.hwnd), press);
+        }
+    }
+    // SAFETY: the next hook, with this call's own arguments.
+    unsafe { wm::CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
+}
+
+/// Counts one event for `editor`, or, in a window that belongs to no editor (a menu, a panel), for the one used last.
+fn count_for(editor: Option<HWND>, press: bool) {
+    let hwnd = editor.unwrap_or_else(|| LAST.with(Cell::get));
+    if !is_ours(hwnd) {
+        return;
+    }
+    LAST.with(|l| l.set(hwnd));
+    if let Some(st) = state(hwnd)
+        && let Some(hand) = st.hand.borrow().as_ref()
+    {
+        if press { hand.press() } else { hand.other() }
+    }
 }
 
 /// The editor window a message's target belongs to: itself, its top-level ancestor, or that one's owner.
@@ -535,6 +617,7 @@ impl Editor {
             took_input: Cell::new(false),
             sizing: Cell::new(false),
             hook: Cell::new(None),
+            hand: RefCell::new(None),
         }));
         // SAFETY: the class is registered (an `Editor` exists); title is NUL-terminated and outlives the call; `st` is
         // handed to the window at WM_NCCREATE and freed at its WM_NCDESTROY.
@@ -682,18 +765,70 @@ impl Editor {
         state(w.0).is_some_and(|st| st.took_input.get())
     }
 
-    /// Posts a left click: at the client area's centre, or (`title_bar`) a title-bar button release, which is not the
+    /// The counters of a hand's events in the window's content, and in windows of the plugin's own (a menu, a panel)
+    /// after it. The window keeps `hand` until it is closed. A press on the frame or the title bar is not counted.
+    pub fn set_hand(&self, w: &mut Window, hand: &Arc<Hand>) {
+        let Some(st) = state(w.0) else { return };
+        *st.hand.borrow_mut() = Some(hand.clone());
+        if HOOK.with(Cell::get).is_null() {
+            // SAFETY: a hook on this thread alone, its procedure in this executable (so no module handle); removed when
+            // the thread's last editor window ends. A refusal (null) leaves the plugin's own begin and end of an edit.
+            let h = unsafe {
+                wm::SetWindowsHookExW(
+                    wm::WH_GETMESSAGE,
+                    Some(taken),
+                    std::ptr::null_mut(),
+                    GetCurrentThreadId(),
+                )
+            };
+            HOOK.with(|k| k.set(h));
+        }
+    }
+
+    /// Whether a mouse button is down now: the system's own state, right also inside and after a plugin's mouse loop.
+    pub fn mouse_down(&self) -> bool {
+        [
+            kb::VK_LBUTTON,
+            kb::VK_RBUTTON,
+            kb::VK_MBUTTON,
+            kb::VK_XBUTTON1,
+            kb::VK_XBUTTON2,
+        ]
+        .into_iter()
+        // SAFETY: a plain read; the top bit is "down now".
+        .any(|b| unsafe { kb::GetAsyncKeyState(i32::from(b)) } < 0)
+    }
+
+    /// Posts a left click: to what lies at the client area's centre (the plugin's view), or (`title_bar`) a title-bar button release, which is not the
     /// view's input. Delivered by the next [`Editor::pump`].
     pub fn post_click(&self, w: &Window, title_bar: bool) -> Result<(), Error> {
         let (cw, ch) = client_size(w.0).ok_or_else(last_error)?;
-        let at = ((ch as isize / 2) << 16) | ((cw as isize / 2) & 0xFFFF);
-        // SAFETY: posted messages to a window of this thread.
+        let mut at = POINT {
+            x: cw as i32 / 2,
+            y: ch as i32 / 2,
+        };
+        let mut to = w.0;
+        // The innermost window there, as the system finds it for a real click.
+        loop {
+            // SAFETY: plain questions about windows of this thread; `at` is this function's own.
+            let inner = unsafe {
+                wm::ChildWindowFromPointEx(to, at, wm::CWP_SKIPINVISIBLE | wm::CWP_SKIPDISABLED)
+            };
+            if inner.is_null() || inner == to {
+                break;
+            }
+            // SAFETY: as above.
+            unsafe { MapWindowPoints(to, inner, &mut at, 1) };
+            to = inner;
+        }
+        let at = ((at.y as isize) << 16) | (at.x as isize & 0xFFFF);
+        // SAFETY: posted messages to windows of this thread.
         let ok = unsafe {
             if title_bar {
                 wm::PostMessageW(w.0, wm::WM_NCLBUTTONUP, wm::HTCAPTION as usize, 0) != 0
             } else {
-                wm::PostMessageW(w.0, wm::WM_LBUTTONDOWN, 0x0001 /* MK_LBUTTON */, at) != 0
-                    && wm::PostMessageW(w.0, wm::WM_LBUTTONUP, 0, at) != 0
+                wm::PostMessageW(to, wm::WM_LBUTTONDOWN, 0x0001 /* MK_LBUTTON */, at) != 0
+                    && wm::PostMessageW(to, wm::WM_LBUTTONUP, 0, at) != 0
             }
         };
         if ok { Ok(()) } else { Err(last_error()) }
@@ -815,6 +950,150 @@ mod tests {
         assert!(ed.took_input(&b));
         ed.close(a).unwrap();
         ed.close(b).unwrap();
+    }
+
+    /// A window of its own on this thread, of a system class: a plugin's menu or panel.
+    fn popup(owner: HWND) -> HWND {
+        // SAFETY: test: a system class, a NUL-terminated name.
+        unsafe {
+            wm::CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                std::ptr::null(),
+                wm::WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                owner,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        }
+    }
+
+    fn post(to: HWND, msg: u32, wp: usize) {
+        // SAFETY: test: a message to a window of this thread.
+        assert_ne!(unsafe { wm::PostMessageW(to, msg, wp, 0) }, 0);
+    }
+
+    fn counted(h: &Hand) -> (u64, u64) {
+        (h.presses(), h.others())
+    }
+
+    /// Presses, the wheel and keys in the content count for their window; the frame, pointer moves, releases and a
+    /// modifier key do not. Mutation: `mutant_hand_counts_the_frame`.
+    #[test]
+    fn a_hands_events_count_for_the_window_they_are_in() {
+        let ed = ed();
+        let mut a = ed.open(100.0, 100.0, false, "Lab").unwrap();
+        let mut b = ed.open(100.0, 100.0, false, "Lab").unwrap();
+        let (ha, hb) = (Arc::new(Hand::default()), Arc::new(Hand::default()));
+        ed.set_hand(&mut a, &ha);
+        ed.set_hand(&mut b, &hb);
+        ed.post_click(&a, false).unwrap();
+        post(a.0, wm::WM_LBUTTONDBLCLK, 0);
+        post(a.0, wm::WM_RBUTTONDOWN, 0);
+        post(b.0, wm::WM_MOUSEWHEEL, 120 << 16);
+        post(b.0, wm::WM_KEYDOWN, usize::from(kb::VK_UP));
+        ed.pump(0.0).unwrap();
+        assert_eq!((counted(&ha), counted(&hb)), ((3, 0), (0, 2)));
+        ed.post_click(&a, true).unwrap();
+        post(a.0, wm::WM_NCLBUTTONDOWN, 0);
+        post(a.0, wm::WM_MOUSEMOVE, 0);
+        post(a.0, wm::WM_KEYDOWN, usize::from(kb::VK_SHIFT));
+        post(a.0, wm::WM_KEYUP, usize::from(kb::VK_UP));
+        ed.pump(0.0).unwrap();
+        assert_eq!((counted(&ha), counted(&hb)), ((3, 0), (0, 2)));
+        ed.close(a).unwrap();
+        ed.close(b).unwrap();
+        // The windows let go of the counters, and the hook went with the last one.
+        assert_eq!((Arc::strong_count(&ha), Arc::strong_count(&hb)), (1, 1));
+        assert!(HOOK.with(Cell::get).is_null());
+    }
+
+    /// A press in a window of the plugin's own counts for its owner, or, with none, for the editor used last.
+    #[test]
+    fn a_press_in_a_plugins_own_window_counts_for_its_editor() {
+        let ed = ed();
+        let mut a = ed.open(100.0, 100.0, false, "Lab").unwrap();
+        let mut b = ed.open(100.0, 100.0, false, "Lab").unwrap();
+        let (ha, hb) = (Arc::new(Hand::default()), Arc::new(Hand::default()));
+        ed.set_hand(&mut a, &ha);
+        ed.set_hand(&mut b, &hb);
+        let (owned, loose) = (popup(b.0), popup(std::ptr::null_mut()));
+        // Nothing used yet: a press in a window of nobody's is nobody's.
+        post(loose, wm::WM_LBUTTONDOWN, 0);
+        ed.pump(0.0).unwrap();
+        assert_eq!((counted(&ha), counted(&hb)), ((0, 0), (0, 0)));
+        ed.post_click(&a, false).unwrap();
+        post(loose, wm::WM_LBUTTONDOWN, 0);
+        ed.pump(0.0).unwrap();
+        assert_eq!((counted(&ha), counted(&hb)), ((2, 0), (0, 0)));
+        post(owned, wm::WM_LBUTTONDOWN, 0);
+        post(loose, wm::WM_LBUTTONDOWN, 0);
+        ed.pump(0.0).unwrap();
+        assert_eq!((counted(&ha), counted(&hb)), ((2, 0), (2, 0)));
+        // SAFETY: test: this thread's own windows.
+        unsafe {
+            wm::DestroyWindow(owned);
+            wm::DestroyWindow(loose);
+        }
+        // The editor used last is closed: a press in a left-over window is nobody's again.
+        ed.close(b).unwrap();
+        let loose = popup(std::ptr::null_mut());
+        post(loose, wm::WM_LBUTTONDOWN, 0);
+        ed.pump(0.0).unwrap();
+        assert_eq!(counted(&ha), (2, 0));
+        // SAFETY: test: this thread's own window.
+        unsafe { wm::DestroyWindow(loose) };
+        ed.close(a).unwrap();
+    }
+
+    /// What a plugin's own message loop and an open menu take from the queue counts too, once, though the host's pump never
+    /// sees it. Mutation: `mutant_hand_looks_count`.
+    #[test]
+    fn a_plugins_own_loop_and_menu_are_counted_once() {
+        let ed = ed();
+        let mut w = ed.open(100.0, 100.0, false, "Lab").unwrap();
+        let hand = Arc::new(Hand::default());
+        ed.set_hand(&mut w, &hand);
+        ed.show(&w).unwrap();
+        ed.pump(0.0).unwrap();
+        let before = counted(&hand);
+        post(w.0, wm::WM_LBUTTONDOWN, 0);
+        // SAFETY: test: a plugin's loop on this thread, that looks first and then takes.
+        unsafe {
+            let mut m: wm::MSG = std::mem::zeroed();
+            for how in [wm::PM_NOREMOVE, wm::PM_NOREMOVE, wm::PM_REMOVE] {
+                let (from, to) = (wm::WM_LBUTTONDOWN, wm::WM_LBUTTONDOWN);
+                assert_ne!(wm::PeekMessageW(&mut m, w.0, from, to, how), 0);
+            }
+        }
+        assert_eq!(counted(&hand), (before.0 + 1, before.1));
+        // SAFETY: test: a menu of this thread's; Escape, taken by the menu's own loop, ends it. The other thread ends it
+        // too, later, so that a menu deaf to the key fails the test and does not hang it.
+        unsafe {
+            let menu = wm::CreatePopupMenu();
+            let item = wide("Sine");
+            wm::AppendMenuW(menu, wm::MF_STRING, 1, item.as_ptr());
+            post(w.0, wm::WM_KEYDOWN, usize::from(kb::VK_ESCAPE));
+            let (to, (done, wait)) = (w.0 as usize, std::sync::mpsc::channel::<()>());
+            let guard = std::thread::spawn(move || {
+                let late = wait.recv_timeout(Duration::from_secs(5)).is_err();
+                if late {
+                    wm::PostMessageW(to as HWND, wm::WM_CANCELMODE, 0, 0);
+                }
+                late
+            });
+            wm::TrackPopupMenu(menu, 0, 0, 0, 0, w.0, std::ptr::null());
+            let _ = done.send(());
+            assert!(!guard.join().unwrap(), "the menu never took the key");
+            wm::DestroyMenu(menu);
+        }
+        assert_eq!(counted(&hand), (before.0 + 1, before.1 + 1));
+        ed.close(w).unwrap();
     }
 
     static ASKED: AtomicUsize = AtomicUsize::new(0);

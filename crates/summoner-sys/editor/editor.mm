@@ -17,6 +17,7 @@
 #import <AudioUnit/AUCocoaUIView.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -70,13 +71,43 @@ struct Win {
     bool shown = false;      // counted in gOpen (shown once); a minimised window is not `visible` but still counts
     id inputMonitor = nil;   // the reset guard's: any user mouse / key event in this window
     std::atomic<bool> userInput{false};
+    struct Hand* hand = nullptr;  // the host's counters, valid until the window is closed
 };
+
+// The host's counters of a hand's events (summoner_sys::editor::Hand, the same two words).
+struct Hand {
+    std::atomic<uint64_t> presses;
+    std::atomic<uint64_t> others;
+};
+static_assert(sizeof(Hand) == 16 && std::atomic<uint64_t>::is_always_lock_free);
+
+// The open editor windows and the one a hand pressed last, main thread only. A press in a window that is none of them
+// (a plugin's menu or panel) belongs to that one.
+std::vector<Win*> gWins;
+Win* gLast = nullptr;
+
+void count(Win* w, NSEvent* e) {
+    gLast = w;
+    if (w->hand == nullptr)
+        return;
+    const bool press = e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeRightMouseDown
+        || e.type == NSEventTypeOtherMouseDown;
+    (press ? w->hand->presses : w->hand->others).fetch_add(1);
+}
+
+bool isEditor(NSWindow* w) {
+    for (Win* x : gWins)
+        if (x->window == w)
+            return true;
+    return false;
+}
 
 // The reset guard's input record: a local monitor of the user's input to the plugin's view (the run loop's, so on
 // the main thread); the event passes on unchanged. Only what reaches the content view counts: a mouse-down or a
 // scroll whose point is inside the content view, or a key-down while this window is key. A title-bar drag,
 // the window buttons or a stray scroll over the frame is not an edit.
 static void watchInput(Win* w) {
+    gWins.push_back(w);
     Win* const target = w;
     __weak NSWindow* weakWin = w->window;
     const NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown |
@@ -84,18 +115,27 @@ static void watchInput(Win* w) {
     w->inputMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
                                                             handler:^NSEvent*(NSEvent* e) {
                                                               NSWindow* win = weakWin;
-                                                              if (e.window == nil || e.window != win)
+                                                              if (e.window == nil)
                                                                   return e;
+                                                              if (e.window != win) {
+                                                                  if (gLast == target && !isEditor(e.window))
+                                                                      count(target, e);
+                                                                  return e;
+                                                              }
                                                               if (e.type == NSEventTypeKeyDown) {
-                                                                  if (win.keyWindow)
+                                                                  if (win.keyWindow) {
                                                                       target->userInput.store(true);
+                                                                      count(target, e);
+                                                                  }
                                                                   return e;
                                                               }
                                                               NSView* content = win.contentView;
                                                               const NSPoint p = [content convertPoint:e.locationInWindow
                                                                                              fromView:nil];
-                                                              if (NSPointInRect(p, content.bounds))
+                                                              if (NSPointInRect(p, content.bounds)) {
                                                                   target->userInput.store(true);
+                                                                  count(target, e);
+                                                              }
                                                               return e;
                                                             }];
 }
@@ -332,6 +372,21 @@ __attribute__((visibility("default"))) int summoner_ed_window_took_input(void* h
     return static_cast<Win*>(handle)->userInput.load() ? 1 : 0;
 }
 
+// The host's counters for a hand's events in this window (nullptr: none), used until the window is closed.
+__attribute__((visibility("default"))) void summoner_ed_window_set_hand(void* handle, void* hand) {
+    static_cast<Win*>(handle)->hand = static_cast<Hand*>(hand);
+}
+
+// 1 while a mouse button is down: the window system's own state, right also inside and after a plugin's mouse loop.
+__attribute__((visibility("default"))) int summoner_ed_mouse_down(void) {
+    int down = 0;
+    guarded([&down] {
+        down = [NSEvent pressedMouseButtons] != 0 ? 1 : 0;
+        return 0;
+    });
+    return down;
+}
+
 // A test's user click: a left mouse down and up posted to the app's queue for this window (the run loop delivers them,
 // the input monitor sees them): at the content view's centre, or with title_bar 1 in the title bar (above the content
 // view, inside the frame: a click that must not count as an edit).
@@ -419,6 +474,10 @@ __attribute__((visibility("default"))) int summoner_ed_window_perform_close(void
 // Ordered out and freed (after the plugin's view was removed). The handle is invalid after.
 __attribute__((visibility("default"))) int summoner_ed_window_close(void* handle) {
     auto* w = static_cast<Win*>(handle);
+    w->hand = nullptr;
+    gWins.erase(std::remove(gWins.begin(), gWins.end(), w), gWins.end());
+    if (gLast == w)
+        gLast = nullptr;
     const int r = guarded([w] {
         if (w->inputMonitor != nil)
             [NSEvent removeMonitor:w->inputMonitor];

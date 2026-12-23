@@ -135,7 +135,14 @@ public:
     std::atomic<uint64_t> edits{0};
     std::atomic<uint64_t> dropped{0};
 
-    tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
+    // The plugin's own begin and end of an edit, counted: a hand is on a control between them.
+    std::atomic<uint64_t> begun{0};
+    std::atomic<uint64_t> ended{0};
+
+    tresult PLUGIN_API beginEdit(ParamID) override {
+        begun.fetch_add(1, std::memory_order_acq_rel);
+        return kResultOk;
+    }
     tresult PLUGIN_API performEdit(ParamID id, ParamValue v) override {
         const double value = double(float(v));
         {
@@ -175,7 +182,10 @@ public:
     }
     // A component state replaced everything edited before `at` (a `head`, read before the state was set).
     void replaced(uint32_t at) { floor.store(at, std::memory_order_release); }
-    tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API endEdit(ParamID) override {
+        ended.fetch_add(1, std::memory_order_acq_rel);
+        return kResultOk;
+    }
     tresult PLUGIN_API restartComponent(int32 flags) override {
         restart.fetch_or(flags, std::memory_order_acq_rel);
         return kResultOk;
@@ -926,6 +936,14 @@ uint64_t summoner_vst3_plugin_edit_count(summoner_vst3_plugin* p) noexcept {
 
 int summoner_vst3_plugin_edit_waiting(const summoner_vst3_plugin* p) noexcept {
     return p->handler.waiting() ? 1 : 0;
+}
+
+uint64_t summoner_vst3_plugin_edits_begun(summoner_vst3_plugin* p) noexcept {
+    return p->handler.begun.load(std::memory_order_acquire);
+}
+
+uint64_t summoner_vst3_plugin_edits_ended(summoner_vst3_plugin* p) noexcept {
+    return p->handler.ended.load(std::memory_order_acquire);
 }
 
 int summoner_vst3_plugin_take_edit(summoner_vst3_plugin* p, uint32_t* id, double* value) noexcept {

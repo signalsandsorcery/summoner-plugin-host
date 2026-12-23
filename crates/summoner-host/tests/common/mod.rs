@@ -401,7 +401,7 @@ impl Rig {
 
     /// As [`Rig::start_child`], the supervisor (so every chain) at sample rate `rate`.
     pub fn start_child_at(name: &str, bin: &Path, args: Vec<std::ffi::OsString>, rate: f64) -> Rig {
-        Rig::start_full_at(name, bin, args, &[], false, rate)
+        Rig::start_full_at(name, bin, args, &[], false, rate, false)
     }
 
     /// As [`Rig::start_child`], with `extra` images injected after the two recorders (the allocation counter, say).
@@ -412,6 +412,12 @@ impl Rig {
         extra: &[PathBuf],
     ) -> Rig {
         Rig::start_full(name, bin, args, extra, false)
+    }
+
+    /// As [`Rig::start_child`], for an application that asks for the edit receipts: the child then answers with its newest
+    /// protocol.
+    pub fn start_with_receipts(name: &str, args: Vec<std::ffi::OsString>) -> Rig {
+        Rig::start_full_at(name, &child_bin(), args, &[], false, SR, true)
     }
 
     /// As [`Rig::start`], but the lab's deaths are real signals (no `SUMMONER_LAB_DEATH=kill`): only for the one test per
@@ -428,7 +434,7 @@ impl Rig {
         extra: &[PathBuf],
         real_deaths: bool,
     ) -> Rig {
-        Rig::start_full_at(name, bin, args, extra, real_deaths, SR)
+        Rig::start_full_at(name, bin, args, extra, real_deaths, SR, false)
     }
 
     fn start_full_at(
@@ -438,6 +444,7 @@ impl Rig {
         extra: &[PathBuf],
         real_deaths: bool,
         rate: f64,
+        receipts: bool,
     ) -> Rig {
         // This child activates itself when an editor window opens (the plugin takes the
         // keyboard). The lab's tests open windows on a screen someone is typing on, so this repo's child never does
@@ -462,6 +469,7 @@ impl Rig {
         std::fs::create_dir_all(dir.join("home/Library/Logs")).unwrap();
         let mut cfg = Config::new(bin.to_path_buf(), rate, state_hasher());
         cfg.args = args;
+        cfg.request_param_edit_receipts = receipts;
         let clock = summoner::clock::ManualClock::new();
         cfg.clock = clock.clone();
         for (k, v) in cfg.env.iter_mut() {

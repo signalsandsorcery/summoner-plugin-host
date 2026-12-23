@@ -19,6 +19,11 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   default (no), so an existing format crate still builds.
 - `summoner_proc::Plugin::restore_state_chunks`: the slot's own earlier state put back, which leaves a value standing that
   the host set before and no block has taken yet. Its default is `set_state_chunks`.
+- The turns of a hand in a plug-in's window (`supervisor::Event::HandTurns`, protocol 4.3, on macOS and Windows): one from
+  the mouse press to its release, or one run of the wheel or of keys, each with the generation at which a state read holds
+  it. Each says whether the plug-in told a value in it, so a click that changed nothing need not be a step. An application can make each turn an undo step of its own. All of it is optional on the wire: an older host program
+  or application works as before, and `ControlCounters::child_hand_turns` says whether this one tells them.
+- `summoner_proc::Plugin::gestures`: how many edits the plug-in's own window has begun and ended. Its default is none.
 - `summoner_rt::rt::ChainState::set_live_note`: one note beside the chain's event list, held until it is taken back,
   whether or not the clock runs. The event list owns its own keys: a key it holds is not struck twice.
 

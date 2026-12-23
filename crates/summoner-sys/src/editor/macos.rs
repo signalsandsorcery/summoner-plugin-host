@@ -5,9 +5,14 @@
 //!
 //! Main thread only: [`Editor`] is neither `Send` nor `Sync`, and every call into the dylib runs on the thread that
 //! loaded it, the child's main (message) thread, where AppKit must live.
+use super::Hand;
 use std::cell::Cell;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::marker::PhantomData;
+use std::sync::Arc;
+
+/// Whether this platform's windows count a hand's events ([`Editor::set_hand`]).
+pub const COUNTS_HANDS: bool = true;
 
 /// The dylib's absolute build path, from build.rs: a lab build's only; empty in a shipped build (no build-machine
 /// path in a shipped binary; it loads the dylib beside the executable instead).
@@ -43,6 +48,8 @@ struct Fns {
     took_input: unsafe extern "C" fn(*mut c_void) -> c_int,
     post_click: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     set_activate: unsafe extern "C" fn(c_int),
+    set_hand: unsafe extern "C" fn(*mut c_void, *const Hand),
+    mouse_down: unsafe extern "C" fn() -> c_int,
 }
 
 /// The loaded dylib (it stays loaded: AppKit cannot be unloaded). Main thread only.
@@ -53,7 +60,14 @@ pub struct Editor {
 
 /// One editor window. Closed by [`Editor::close`]; dropping it without closing leaks the window (never freed twice).
 #[derive(Debug)]
-pub struct Window(*mut c_void);
+pub struct Window(*mut c_void, Option<Arc<Hand>>);
+
+impl Drop for Window {
+    /// A window dropped without [`Editor::close`] stays on screen and may still count: its counters are leaked with it.
+    fn drop(&mut self) {
+        std::mem::forget(self.1.take());
+    }
+}
 
 impl Window {
     /// The window's content view (an `NSView*`), for a plugin's view to attach to; valid while the window is open.
@@ -197,6 +211,11 @@ impl Editor {
                 unsafe extern "C" fn(*mut c_void, c_int) -> c_int
             ),
             set_activate: sym!("summoner_ed_set_activate", unsafe extern "C" fn(c_int)),
+            set_hand: sym!(
+                "summoner_ed_window_set_hand",
+                unsafe extern "C" fn(*mut c_void, *const Hand)
+            ),
+            mouse_down: sym!("summoner_ed_mouse_down", unsafe extern "C" fn() -> c_int),
         };
         // SAFETY: a function of the dylib, on the main thread (this type is not Send).
         check(unsafe { (f.init)() })?;
@@ -220,7 +239,7 @@ impl Editor {
         if p.is_null() {
             Err(Error::Failed(-1))
         } else {
-            Ok(Window(p))
+            Ok(Window(p, None))
         }
     }
 
@@ -238,7 +257,7 @@ impl Editor {
         if p.is_null() {
             Err(Error::Failed(-1))
         } else {
-            Ok((Window(p), generic == 1))
+            Ok((Window(p, None), generic == 1))
         }
     }
 
@@ -330,6 +349,22 @@ impl Editor {
         unsafe { (self.f.took_input)(w.0) == 1 }
     }
 
+    /// The counters of a hand's events in the window's content, and in windows of the plugin's own (a menu, a panel)
+    /// after it. The window keeps `hand` until it is closed.
+    pub fn set_hand(&self, w: &mut Window, hand: &Arc<Hand>) {
+        // SAFETY: a live window of this editor, main thread. The dylib writes two atomics through the pointer until the
+        // window is closed; the window owns a reference to them for that long ([`Editor::close`] drops it after, and a
+        // window that is never closed never drops it: see [`Window`]'s Drop).
+        unsafe { (self.f.set_hand)(w.0, Arc::as_ptr(hand)) }
+        w.1 = Some(hand.clone());
+    }
+
+    /// `[NSEvent pressedMouseButtons]`: true also while a plugin follows the mouse in a loop of its own.
+    pub fn mouse_down(&self) -> bool {
+        // SAFETY: main thread; the dylib guards the call.
+        unsafe { (self.f.mouse_down)() == 1 }
+    }
+
     /// A user's click posted to the window (a test hook's use): delivered by the next pump, seen by the input monitor;
     /// in the content view, or with `title_bar` in the title bar (which is not an edit).
     pub fn post_click(&self, w: &Window, title_bar: bool) -> Result<(), Error> {
@@ -338,9 +373,12 @@ impl Editor {
     }
 
     /// Ordered out and freed (after the plugin's view was removed).
-    pub fn close(&self, w: Window) -> Result<(), Error> {
+    pub fn close(&self, mut w: Window) -> Result<(), Error> {
         // SAFETY: a live window, consumed here (never used again).
-        check(unsafe { (self.f.close)(w.0) })
+        let r = check(unsafe { (self.f.close)(w.0) });
+        // The window is gone, and with it the only writer of the counters.
+        drop(w.1.take());
+        r
     }
 
     /// The editor windows on screen now.

@@ -859,6 +859,11 @@ public:
                 ed_.quiet = true;
             if (text.find("UIRESETONVIEW") != std::string::npos)
                 ed_.resetOnView = true;
+            if (text.find("UIKNOB") != std::string::npos) {
+                ed_.knobLoop = text.find("UIKNOBLOOP") != std::string::npos;
+                ed_.controller = this;
+                ed_.knob = [](void* c, bool down) { static_cast<LabController*>(c)->turnKnob(down); };
+            }
             const size_t r2 = text.find("UIRESET2=");
             if (r2 != std::string::npos) {
                 size_t i = r2 + 9;
@@ -1086,6 +1091,23 @@ public:
     }
 
 #if defined(SUMMONER_LAB_FIXTURE_EDITOR)
+    // The view's knob: the first parameter, 0.2, 0.4, 0.6, 0.8 in turn.
+    void turnKnob(bool down) {
+        const ParamID id = parameters.getParameterByIndex(0)->getInfo().id;
+        if (!componentHandler)
+            return;
+        if (!down) {
+            componentHandler->endEdit(id);
+            return;
+        }
+        turned_ = turned_ % 4 + 1;
+        const ParamValue v = turned_ / 5.0;
+        componentHandler->beginEdit(id);
+        setParamNormalized(id, v);
+        componentHandler->performEdit(id, v);
+    }
+    int turned_ = 0;
+
     IPlugView* PLUGIN_API createView(FIDString name) SMTG_OVERRIDE {
         if (name == nullptr || std::strcmp(name, ViewType::kEditor) != 0 || ed_.view != nullptr)
             return nullptr;

@@ -129,12 +129,15 @@ impl Shared {
         let mut slots = Vec::new();
         for (key, c) in self.chains.lock().unwrap().iter() {
             for (i, s) in c.slots.iter().enumerate() {
-                slots.push(codec::GenEntry::new(
-                    *key,
-                    i as u32,
-                    s.child_gen.load(Ordering::SeqCst),
-                    s.editor_open.load(Ordering::SeqCst),
-                ));
+                let open = s.editor_open.load(Ordering::SeqCst);
+                // The turns before the generation: a turn told is never above the generation told with it.
+                let (turns, turn_gen, held) = s.turns.read(open);
+                let mut e =
+                    codec::GenEntry::new(*key, i as u32, s.child_gen.load(Ordering::SeqCst), open);
+                (e.turns, e.turn_gen, e.turn_held) = (turns, turn_gen, held);
+                // After the turns: the ones of a turn told are in it, never fewer.
+                e.valued_turns = (turns > 0).then(|| s.turns.valued.load(Ordering::SeqCst));
+                slots.push(e);
             }
         }
         codec::Generations::new(slots)
@@ -229,7 +232,8 @@ const UNAPPLIED_LOG_EVERY: Duration = Duration::from_secs(60);
 /// Every hosted slot's notices, then the reactivation handover's turn: a chain whose latency moved sends
 /// `latency.changed`. Returns whether any slot is watching an announced latency change that does not show yet
 /// ([`Notice::Awaiting`]): the message thread then polls again within [`summoner_proc::RESTART_WATCH_POLL`].
-fn poll_plugins(sh: &Shared) -> bool {
+/// `mouse_down`: a mouse button is down now (asked only while a window is open).
+fn poll_plugins(sh: &Shared, mouse_down: bool) -> bool {
     let mut watching = false;
     // One Turn per main-loop turn; at most one take of the turn may block.
     let mut turn = handover::Turn::new();
@@ -256,6 +260,7 @@ fn poll_plugins(sh: &Shared) -> bool {
                 s.host_set_waiting.store(false, Ordering::SeqCst);
                 s.child_gen.fetch_add(1, Ordering::SeqCst);
             }
+            look_at_hand(s, p.as_ref(), edits, mouse_down);
             s.polling.store(true, Ordering::SeqCst);
             match p.poll() {
                 Notice::None => {}
@@ -296,6 +301,43 @@ fn poll_plugins(sh: &Shared) -> bool {
         }
     }
     watching
+}
+
+/// The hand in the slot's window: a turn that ended moves the slot's childGen once more, so a read after it holds the
+/// turn's last value. A slot with no window and no open turn costs one lock.
+fn look_at_hand(s: &crate::chain::SlotEntry, p: &dyn Plugin, values: u64, mouse_down: bool) {
+    if !summoner_sys::editor::COUNTS_HANDS {
+        return;
+    }
+    let (begun, ended) = p.gestures();
+    let l = crate::hand::Look {
+        open: s.editor_open.load(Ordering::SeqCst),
+        presses: s.turns.hand.presses(),
+        others: s.turns.hand.others(),
+        mouse_down,
+        begun,
+        ended,
+        values,
+    };
+    let mut t = s.hand.lock().unwrap();
+    let over = t.step(Instant::now(), l);
+    let at = over.map(|valued| (s.child_gen.fetch_add(1, Ordering::SeqCst) + 1, valued));
+    s.turns.store(&l, t.held(), at);
+}
+
+/// Whether a mouse button is down, for the hands in the open windows.
+fn mouse_down(sh: &Shared, ui: &Ui) -> bool {
+    #[cfg(not(feature = "test-hooks"))]
+    let _ = sh;
+    #[cfg(feature = "test-hooks")]
+    if let (Some(from), Some(ms)) = (sh.opts.click_ms, sh.opts.hold_ms) {
+        let held = Duration::from_millis(from)..Duration::from_millis(from + ms);
+        return ui
+            .opened_at
+            .values()
+            .any(|(at, _)| held.contains(&at.elapsed()));
+    }
+    !ui.windows.is_empty() && ui.ed.as_ref().is_some_and(Editor::mouse_down)
 }
 
 /// The reactivation handover on the message thread, for one slot, one turn (the handover's API for a child,
@@ -709,7 +751,7 @@ pub fn message_thread(ops: Receiver<Posted>, sh: Arc<Shared>, own: Option<Arc<Ma
                 crate::chain::RENDER_LOOKS.fetch_add(1, Ordering::Relaxed);
             }
             if asked || polled.elapsed() >= every {
-                watching = poll_plugins(&sh);
+                watching = poll_plugins(&sh, mouse_down(&sh, &ui));
                 // The arena's control-tick work, here on the message thread: blocks a chain thread dropped (an
                 // unwind) freed, and a reserve chunk mapped ahead of the next chain's need.
                 let arena = runecraft_rt::arena::RtArena::global();
@@ -793,7 +835,7 @@ pub fn message_thread(ops: Receiver<Posted>, sh: Arc<Shared>, own: Option<Arc<Ma
                 continue;
             }
         }
-        watching = poll_plugins(&sh);
+        watching = poll_plugins(&sh, mouse_down(&sh, &ui));
         polled = Instant::now();
     }
     close_windows(&sh, &mut ui, None);
@@ -873,7 +915,8 @@ fn editor_open(sh: &Shared, ui: &mut Ui, m: codec::EditorRef) {
         Some((w, h, resizable)) => {
             let shown = open_window(ui, p.as_ref(), (w, h, resizable), &s.name);
             match shown {
-                Ok(win) => {
+                Ok(mut win) => {
+                    count_hands(ui, &mut win, s);
                     ui.windows.insert((m.chain_key, slot), win);
                     arm_guard(sh, ui, (m.chain_key, slot), guard);
                     ui.opened_at
@@ -892,7 +935,8 @@ fn editor_open(sh: &Shared, ui: &mut Ui, m: codec::EditorRef) {
             // AU v2: the AU's Cocoa UI, else the generic view, as the window's content.
             summoner_proc::EditorSource::AuUnit(unit) => {
                 match open_au_window(ui, unit.raw(), &s.name) {
-                    Ok((win, generic)) => {
+                    Ok((mut win, generic)) => {
+                        count_hands(ui, &mut win, s);
                         if generic {
                             sh.editor_generic.fetch_add(1, Ordering::SeqCst);
                         }
@@ -926,6 +970,13 @@ fn editor_open(sh: &Shared, ui: &mut Ui, m: codec::EditorRef) {
     }
     sh.clear_status();
     check_latency(sh, &c);
+}
+
+/// The window counts a hand's events for its slot from here on.
+fn count_hands(ui: &Ui, win: &mut Window, s: &crate::chain::SlotEntry) {
+    if let Some(ed) = &ui.ed {
+        ed.set_hand(win, &s.turns.hand);
+    }
 }
 
 /// The editor dylib, loaded on the first real editor (never in scan mode), from the first of: the test hooks'
@@ -1371,6 +1422,8 @@ fn load(
             edits_seen: AtomicU64::new(0),
             editor_open: AtomicBool::new(false),
             idle_blocks: AtomicU64::new(0),
+            hand: Mutex::default(),
+            turns: crate::hand::Told::default(),
             reactivations: AtomicU64::new(0),
             bypassed: AtomicU64::new(0),
             bypassed_total: AtomicU64::new(0),
@@ -2135,6 +2188,8 @@ fn editor_close(sh: &Shared, ui: &mut Ui, m: codec::EditorRef) {
         sh.status(OP_EDITOR, m.chain_key, i as u32, &s.name);
         // The close: the view removed and released, the window closed; then the authoritative state.
         close_window(sh, ui, (m.chain_key, i as u32), Some(p));
+        // The window ends a turn in it: counted now, so whoever hears of the close and asks finds it told.
+        look_at_hand(s, p.as_ref(), p.edits(), false);
         c.settle_edits(i);
         let blob = framed(p.as_ref());
         sh.clear_status();

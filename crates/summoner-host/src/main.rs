@@ -30,6 +30,7 @@
 
 mod chain;
 mod diag;
+mod hand;
 mod host;
 mod mach;
 mod reader;
@@ -108,6 +109,9 @@ pub struct Opts {
     /// opened (a user event stands the editor-reset guard down).
     #[cfg(feature = "test-hooks")]
     pub click_ms: Option<u64>,
+    /// `--test-hold <ms>` (test-hooks): the mouse counts as down this long after `--test-click`'s click.
+    #[cfg(feature = "test-hooks")]
+    pub hold_ms: Option<u64>,
     /// `--test-click-title-bar` (test-hooks): the `--test-click` lands in the title bar (not an edit).
     #[cfg(feature = "test-hooks")]
     pub click_title_bar: bool,
@@ -260,6 +264,10 @@ fn parse_args(args: &[String]) -> Opts {
                         .parse()
                         .unwrap_or_else(|_| usage("--test-click <ms>")),
                 )
+            }
+            #[cfg(feature = "test-hooks")]
+            "--test-hold" => {
+                o.hold_ms = Some(next().parse().unwrap_or_else(|_| usage("--test-hold <ms>")))
             }
             #[cfg(feature = "test-hooks")]
             "--test-minimize" => {

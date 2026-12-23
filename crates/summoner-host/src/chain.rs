@@ -57,6 +57,9 @@ pub struct SlotEntry {
     pub editor_open: AtomicBool,
     /// The silent blocks that took this slot's edits ([`take_idle_edits`]), for `--counters`.
     pub idle_blocks: AtomicU64,
+    /// The hand in the slot's window: its turns (message thread) and what `state.generations` tells of them.
+    pub hand: Mutex<crate::hand::Turns>,
+    pub turns: crate::hand::Told,
     /// re-activations run for this slot (a VST3 `kLatencyChanged`); the blocks it passed the bypass signal
     /// through (ST_BYPASSED, the chain thread counts); the cycles over `handover::cycle_budget`; the bypassed blocks
     /// whose delay line could not hold the latency. `bypassed` and `misaligned` go up with each `slot.reactivated`
