@@ -6,6 +6,8 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Added
 
+- `ControlCounters::state_polls_unanswered`: how many save bursts ended without the host program telling which slots
+  moved. The burst's `stale` list then holds only what was known before, and any slot may hold a newer state.
 - `summoner_web::WebPluginSource::WebInstrument` and `LoadResolution::InBrowserInstrument`: an instrument built against
   Familiar's web instrument ABI (such as the Surge XT WebAssembly port), loaded by the browser at runtime from its own
   `.wasm` and registration module, with an optional preset manifest. It counts as a portable fallback for a native

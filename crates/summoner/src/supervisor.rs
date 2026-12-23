@@ -1701,6 +1701,8 @@ pub struct ControlCounters {
     pub(crate) state_stale: AtomicU64,
     /// Moved slots the last save burst left unread.
     pub(crate) state_stale_now: AtomicU32,
+    /// Save bursts whose child never told its generations.
+    pub(crate) state_polls_unanswered: AtomicU64,
     /// The live child's workgroup route: 0 none, 1 route B, 2 route A, 3 no join.
     pub(crate) workgroup_route: AtomicU32,
     /// The child's workgroup fallbacks (its page's count).
@@ -1884,6 +1886,12 @@ impl ControlCounters {
     /// Moved slots the last save burst left unread.
     pub fn state_stale_now(&self) -> u32 {
         self.state_stale_now.load(Ordering::Acquire)
+    }
+
+    /// Save bursts whose child never told which slots moved (its reader is dead or wedged): the burst's `stale` then holds
+    /// only what was known before, and any slot may hold a newer state.
+    pub fn state_polls_unanswered(&self) -> u64 {
+        self.state_polls_unanswered.load(Ordering::Acquire)
     }
 
     /// The live child's workgroup route: 0 none, 1 route B, 2 route A, 3 no join.
@@ -4007,6 +4015,9 @@ impl Supervisor {
         stale.sort_unstable();
         stale.dedup();
         if !b.generations_answered {
+            self.counters
+                .state_polls_unanswered
+                .fetch_add(1, Ordering::Release);
             // A dead or wedged reader: every slot with an open editor is stale.
             for (&k, ch) in &self.chains {
                 for (i, s) in ch.slots.iter().enumerate() {
