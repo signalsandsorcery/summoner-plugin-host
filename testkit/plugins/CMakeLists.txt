@@ -189,7 +189,7 @@ if(DEFINED SUMMONER_VST3_SDK_ROOT)
     # The scan and behaviour fixtures, as on macOS (the list and kinds below), but for the two that are a
     # platform's own: atexit (a unix exit path) and fpcr (the arm64 FPCR register). The editor's view is its own here
     # (vst3/lab_view_win32.cpp, an HWND).
-    foreach(fix hang badstate needsnote knobs statectl ctxmidi editor titles params quad wide14 wide41 wide26 sidechain
+    foreach(fix hang badstate needsnote knobs moves statectl ctxmidi editor titles params quad wide14 wide41 wide26 sidechain
             refusesetup)
       string(TOUPPER ${fix} FIX)
       set(target summoner-lab-${fix})

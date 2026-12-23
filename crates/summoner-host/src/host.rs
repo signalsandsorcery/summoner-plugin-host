@@ -8,7 +8,7 @@ use crate::wire::{self, Writer, die, empty};
 use runecraft_ipc::bridge::{MachReceive, MachSend};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use summoner_plugin::handover;
@@ -554,6 +554,28 @@ pub struct Posted {
     pub op: Op,
 }
 
+/// The next op within `wait`. Windows rounds a wait on the channel up to its clock tick (15.6 ms), which would make
+/// [`RENDER_POLL`] and [`UNPARK_POLL`] fifteen times as long: a wait as short as theirs looks, sleeps (a sleep takes the
+/// high resolution timer) and looks again. Mutation `mutant_short_wait_at_the_clock_tick` (Windows): the channel's own
+/// wait; `a_plugin_that_nags_in_every_block_does_not_slow_a_render` fails.
+fn recv_within(ops: &Receiver<Posted>, wait: Duration) -> Result<Posted, RecvTimeoutError> {
+    if !cfg!(windows)
+        || cfg!(mutant_short_wait_at_the_clock_tick)
+        || wait > RENDER_POLL.max(UNPARK_POLL)
+    {
+        return ops.recv_timeout(wait);
+    }
+    match ops.try_recv() {
+        Err(TryRecvError::Empty) => std::thread::sleep(wait),
+        Ok(op) => return Ok(op),
+        Err(TryRecvError::Disconnected) => return Err(RecvTimeoutError::Disconnected),
+    }
+    ops.try_recv().map_err(|e| match e {
+        TryRecvError::Empty => RecvTimeoutError::Timeout,
+        TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+    })
+}
+
 pub fn message_thread(ops: Receiver<Posted>, sh: Arc<Shared>, own: Option<Arc<MachReceive>>) {
     // Chains whose thread is wedged inside a plugin: kept alive, their processors never touched again.
     let mut abandoned: Vec<ChainArc> = Vec::new();
@@ -589,7 +611,7 @@ pub fn message_thread(ops: Receiver<Posted>, sh: Arc<Shared>, own: Option<Arc<Ma
         } else {
             wait
         };
-        let next = match ops.recv_timeout(wait) {
+        let next = match recv_within(&ops, wait) {
             Ok(op) => Some(op),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => break,

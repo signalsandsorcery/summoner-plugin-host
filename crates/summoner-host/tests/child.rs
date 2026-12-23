@@ -4,27 +4,31 @@
 //! test binary as that parent.
 //!
 //! Every process a test starts is ended by its recorded pid (never by name).
-// The host over a unix socket on fd 3 (socketpairs, descriptor passing, process groups): unix only. The
-// Windows host is driven through the supervisor (the other tests) and tests/windows_*.rs.
-#![cfg(unix)]
+// The orphan watch over a unix socket on fd 3 is unix only; on Windows the job object ends the child
+// (tests/windows_process_model.rs). Every other test drives the host through the supervisor, on every system.
 #![forbid(unsafe_code)]
 
+#[cfg(unix)]
 use std::os::fd::AsFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 use summoner::supervisor::{Command, Config, Event};
 use summoner_proto::layout::Geometry;
+#[cfg(unix)]
 use summoner_sys::exit_watch::ExitWatch;
 
 mod common;
 use common::*;
 
 /// One block for the orphan watch's bound: 512 frames at 48 kHz (10.7 ms).
+#[cfg(unix)]
 const BLOCK: Duration = Duration::from_micros(512 * 1_000_000 / 48_000);
 
 /// The parent role of the orphan test: a no-op in a normal run. Re-run by the test with `HC_ORPHAN_PARENT_OUT` set
 /// and the socket's child end on fd 3, it spawns the child on that end, writes the child's pid, and waits to be
 /// killed.
+#[cfg(unix)]
 #[test]
 fn orphan_parent_role() {
     let Some(out) = std::env::var_os("HC_ORPHAN_PARENT_OUT") else {
@@ -46,6 +50,7 @@ fn orphan_parent_role() {
 /// The orphan watch, measured: a parent killed with SIGKILL, then how long the child outlived it (None: more than
 /// 2 s). The child must go by the kernel's exit note, not by the control socket's EOF: the test holds the socket's
 /// other end open throughout, so the child never sees EOF.
+#[cfg(unix)]
 fn child_outlives_a_killed_parent_by() -> Option<Duration> {
     let dir = scratch("orphan");
     let out = dir.join("child.pid");
@@ -98,6 +103,7 @@ fn child_outlives_a_killed_parent_by() -> Option<Duration> {
 /// The orphan watch's correctness half (the default run): the child ends after its parent's SIGKILL, within a hang
 /// bound of 1 s. Mutation "no watch at all" fails it; a poll instead of the exit note (250 ms) passes it, and fails
 /// the timing half below.
+#[cfg(unix)]
 #[test]
 fn a_killed_parent_ends_the_child() {
     let dt = child_outlives_a_killed_parent_by();
@@ -112,6 +118,7 @@ fn a_killed_parent_ends_the_child() {
 /// The orphan watch's timing half (out of the default run): the child ends within one block of its
 /// parent's SIGKILL. A wall-clock bound, so it is judged only on an idle machine, with `--ignored` (load at
 /// most 4).
+#[cfg(unix)]
 #[test]
 #[ignore = "timing: run on an idle machine with --ignored"]
 fn a_killed_parent_ends_the_child_within_one_block() {
@@ -200,6 +207,13 @@ fn a_segv_in_a_plugin_is_logged_with_the_op_in_flight() {
             *v = home.clone().into();
         }
     }
+    // Windows: the host's own fallback is the temporary folder.
+    if cfg!(windows) {
+        cfg.env.retain(|(k, _)| k != "TMP" && k != "TEMP");
+        for k in ["TMP", "TEMP"] {
+            cfg.env.push((k.into(), logs.clone().into()));
+        }
+    }
     let (bridge, rx) = start(cfg);
     let pid = bridge.counters().child_pid();
     let mut seen = Vec::new();
@@ -219,9 +233,14 @@ fn a_segv_in_a_plugin_is_logged_with_the_op_in_flight() {
     let text = std::fs::read_to_string(&log).unwrap_or_else(|e| panic!("{}: {e}", log.display()));
     let _ = std::fs::remove_dir_all(&home);
     println!("{text}");
+    let signal = if cfg!(windows) {
+        "EXCEPTION_ACCESS_VIOLATION (3221225477)"
+    } else {
+        "SIGSEGV (11)"
+    };
     assert!(
         text.contains(&format!(
-            "\n{}\nSignal: SIGSEGV (11)\n",
+            "\n{}\nSignal: {signal}\n",
             summoner_proto::host_names::CRASH_BANNER
         )),
         "{text}"
@@ -1115,7 +1134,7 @@ fn restart_watch_chain(
 
 /// The child's diagnostic records in `dir` (the `current` file), one JSON value per line.
 fn restart_watch_records(dir: &std::path::Path) -> Vec<serde_json::Value> {
-    let cur = std::fs::read_link(dir.join("current")).expect("a current link");
+    let cur = crate::common::current_log(dir);
     std::fs::read_to_string(dir.join(cur))
         .unwrap()
         .lines()
@@ -1821,7 +1840,7 @@ fn a_real_plugins_change_falls_on_the_same_frame_in_every_render() {
     }
     use std::sync::atomic::Ordering;
     use summoner_proto::codec::RenderVerdict;
-    let bundle = lab_plugins::dir().join("vst3/summoner-lab-moves.vst3");
+    let bundle = lab_plugins::at("vst3/summoner-lab-moves.vst3");
     let mut cid = hostile_cid();
     cid[15] = 0x4D;
     let xml = vst3_ref(&bundle, &cid, "Summoner Lab Moves");
@@ -1890,7 +1909,7 @@ fn a_plugin_that_nags_in_every_block_does_not_slow_a_render() {
         return;
     }
     use summoner_proto::codec::Role;
-    let bundle = lab_plugins::dir().join("vst3/summoner-lab-moves.vst3");
+    let bundle = lab_plugins::at("vst3/summoner-lab-moves.vst3");
     let mut cid = hostile_cid();
     cid[15] = 0x4D;
     let xml = vst3_ref(&bundle, &cid, "Summoner Lab Moves");
@@ -1945,7 +1964,7 @@ fn a_plugin_that_nags_in_every_block_does_not_slow_a_render() {
 /// state is newer and arrives. The fixture reports every value its processor is given (id + 1, offset, value).
 #[test]
 fn a_state_replaces_the_windows_edits_no_block_has_taken() {
-    let bundle = lab_plugins::dir().join("vst3/summoner-lab-ctxmidi.vst3");
+    let bundle = lab_plugins::at("vst3/summoner-lab-ctxmidi.vst3");
     let xml = vst3_ref(
         &bundle,
         &lab_cid(2, 0x50, 0x44),
