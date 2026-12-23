@@ -24,6 +24,9 @@ struct Rig {
     block: u64,
     answered: u64,
     out: Vec<f32>,
+    /// The peer's own delay in frames, a delay line per side.
+    delay: usize,
+    lines: [Vec<f32>; 2],
 }
 
 impl Rig {
@@ -43,7 +46,17 @@ impl Rig {
             block: 0,
             answered: 0,
             out: Vec::new(),
+            delay: 0,
+            lines: Default::default(),
         }
+    }
+
+    /// The peer is an effect that answers `delay` frames late and reports it.
+    fn with_plugin_delay(mut self, delay: usize) -> Rig {
+        self.delay = delay;
+        self.lines = [vec![0.0; delay], vec![0.0; delay]];
+        self.link.plugin_latency = delay as u32;
+        self
     }
 
     /// The peer: every block it has not answered yet, at half its level.
@@ -54,8 +67,15 @@ impl Rig {
             self.answered += 1;
             let slot = r.slot(self.answered);
             for c in 0..2 {
-                for (o, i) in slot.output(c).iter().zip(slot.input(c)) {
-                    o.store((f32::from_bits(i.load(Relaxed)) * 0.5).to_bits(), Relaxed);
+                let line = &mut self.lines[c];
+                line.extend(
+                    slot.input(c)
+                        .iter()
+                        .map(|i| f32::from_bits(i.load(Relaxed))),
+                );
+                let ready = line.len() - self.delay;
+                for (o, i) in slot.output(c).iter().zip(line.drain(..ready)) {
+                    o.store((i * 0.5).to_bits(), Relaxed);
                 }
             }
             slot.u64(R_ECHO).store(self.answered, Relaxed);
@@ -252,6 +272,45 @@ fn a_block_across_the_end_of_the_fifo_is_whole() {
                     tone(i - delay) * 0.5,
                     "monitor {monitor}, pieces of {piece}, frame {i}"
                 );
+            }
+        }
+    }
+}
+
+/// An effect with a delay of its own (a limiter that looks ahead): the dry signal keeps that place too. A click every
+/// 2,000 frames, late blocks at several places: every click sounds once, on its own frame, and nothing sounds between
+/// them. An effect that missed a block gives what it still held too late, so the dry signal stays until that is through (`--cfg
+/// mutant_dry_without_plugin_latency` and `--cfg mutant_no_flush` fail it).
+#[test]
+fn an_effect_with_its_own_delay_keeps_every_click_in_its_place() {
+    let click = |i: usize| f32::from(u8::from(i % 2_000 == 1_000)) * DRY;
+    for own in [480usize, 48_000] {
+        for depth in [1u8, 2] {
+            for piece in [256, 100] {
+                let mut rig = Rig::new(256, depth, true, true).with_plugin_delay(own);
+                let first = (own + 4_000) / 256;
+                let late = |k: usize| k > first && k < first + 60 && k % 7 < usize::from(depth);
+                for k in 0..first + 100 + own / 256 {
+                    rig.block(&click, piece, late(k));
+                }
+                let wet = rig.out.iter().rev().take(4_000).filter(|v| **v != 0.0);
+                assert!(
+                    wet.clone().count() > 0 && wet.clone().all(|v| *v == 0.25),
+                    "wet again"
+                );
+                let what = format!("own delay {own}, depth {depth}, pieces of {piece}");
+                assert!(rig.counters.dry_passed.load(Relaxed) > 0, "{what}: no miss");
+                let d = own + usize::from(depth) * 256;
+                for (i, v) in rig.out.iter().enumerate().skip(d) {
+                    let due = click(i - d) != 0.0;
+                    // The wet click is half the dry one; a cross is between them.
+                    let good = if due {
+                        (0.24..=0.51).contains(v)
+                    } else {
+                        *v == 0.0
+                    };
+                    assert!(good, "{what}: {v} at {i}, a click due: {due}");
+                }
             }
         }
     }

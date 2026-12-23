@@ -471,6 +471,10 @@ struct Env {
     in_len: u32,
 }
 
+/// The longest delay of a monitor chain's plugins the dry signal follows, in frames (one second at 48 kHz): past it the
+/// dry signal is early by the rest.
+const MAX_DRY_LATENCY: usize = 48_000;
+
 impl Env {
     const UNITY: Env = Env {
         on: false,
@@ -582,8 +586,11 @@ pub struct ChainState {
     dry_cap: usize,
     /// Frames written to `dry`.
     dry_write: u64,
-    /// The dry signal's delay, in frames: the pipeline's (depth x B). It changes only while no dry signal sounds.
+    /// The dry signal's delay, in frames: the wet one's, the pipeline's (depth x B) and the plugins' own. It changes only
+    /// while no dry signal sounds.
     dry_delay: usize,
+    /// The plugins' own delay, as far as the dry line reaches (0 on every other chain).
+    plugin_delay: usize,
 }
 
 impl ChainState {
@@ -629,6 +636,7 @@ impl ChainState {
             dry_cap: 0,
             dry_write: 0,
             dry_delay: depth as usize * max_block,
+            plugin_delay: 0,
             carry: MidiCarry::default(),
             discontinuity: false,
             sent: vec![f32::NAN.to_bits(); n_params].into_boxed_slice(),
@@ -648,8 +656,8 @@ impl ChainState {
     /// signal is delayed by the pipeline, so the programme keeps its place.
     #[allow(clippy::disallowed_methods)] // control side: allocates the line
     pub fn with_dry(mut self) -> ChainState {
-        // Depth 2's delay and one block.
-        self.dry_cap = 3 * self.max_block.max(1);
+        // Depth 2's delay, one block, and the plugins' own delay.
+        self.dry_cap = 3 * self.max_block.max(1) + MAX_DRY_LATENCY;
         // Prefaulted, as the FIFO.
         self.dry = runecraft_rt::os::prefaulted(0.0f32, 2 * self.dry_cap);
         self
@@ -789,7 +797,13 @@ impl ChainState {
                 on: true,
                 cut: 0,
                 out_len: 0,
-                gap: d as u32,
+                // The plugins missed input, so what is still inside them comes out late: a chain with a dry line plays
+                // the dry signal until that is through. Mutation `mutant_no_flush`: the wet signal returns at once.
+                gap: (d + if cfg!(mutant_no_flush) {
+                    0
+                } else {
+                    self.plugin_delay
+                }) as u32,
                 in_len: self.declick,
             }
         } else {
@@ -1011,6 +1025,9 @@ impl ChainState {
         if !self.started || self.block != v.block {
             self.started = true;
             self.block = v.block;
+            if self.dry_cap > 0 {
+                self.plugin_delay = (link.plugin_latency as usize).min(MAX_DRY_LATENCY);
+            }
             self.staged_midi = 0;
             // An oversized block (> maxFrames) is silence, counted like a miss but without a breaker change.
             self.publishing = if v.total > geo.max_frames as usize {
@@ -1350,6 +1367,9 @@ impl ChainState {
         counters: &AudioCounters,
         count: bool,
     ) {
+        if self.dry_write == 0 {
+            self.dry_delay = self.wet_delay();
+        }
         self.keep_dry(&l[..len], &r[..len]);
         if self.silent {
             self.dry_input(l, r, len);
@@ -1358,7 +1378,7 @@ impl ChainState {
         }
         if self.copies(len) {
             self.copy_out(&mut l[..len], &mut r[..len]);
-            self.dry_delay = self.depth as usize * self.max_block;
+            self.dry_delay = self.wet_delay();
             return;
         }
         // The dry signal fills what the envelope takes from the wet one: the primed gap, and both fades.
@@ -1379,8 +1399,20 @@ impl ChainState {
             self.last_out = [l[len - 1], r[len - 1]];
         }
         if !self.env.on {
-            self.dry_delay = self.depth as usize * self.max_block;
+            self.dry_delay = self.wet_delay();
         }
+    }
+
+    /// How late the wet signal is.
+    #[inline]
+    fn wet_delay(&self) -> usize {
+        // Mutation `mutant_dry_without_plugin_latency`: the pipeline's delay alone.
+        let own = if cfg!(mutant_dry_without_plugin_latency) {
+            0
+        } else {
+            self.plugin_delay
+        };
+        self.depth as usize * self.max_block + own
     }
 
     /// This piece's input into the dry line: at most two copies a channel.
