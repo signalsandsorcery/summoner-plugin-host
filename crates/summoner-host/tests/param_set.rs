@@ -576,3 +576,116 @@ fn an_explicit_state_after_delivered_edits_voids_their_receipt() {
         "the state voids the receipt"
     );
 }
+
+/// The host program's end, from outside, as in a crash.
+fn end_child(pid: u32) {
+    let pid = pid.to_string();
+    let ended = if cfg!(windows) {
+        std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid])
+            .output()
+    } else {
+        std::process::Command::new("/bin/kill")
+            .args(["-9", &pid])
+            .output()
+    };
+    assert!(ended.expect("the kill ran").status.success());
+}
+
+/// Accepted edits no stored state holds are set again on the next host program: the last value of each parameter, in the
+/// order they were made, under their own request ids. One that ends within five seconds of that loses them, and says
+/// which. Mutations (summoner): `mutant_edits_not_replayed`, `mutant_suspect_edits_kept`.
+#[test]
+fn accepted_edits_are_set_again_after_a_crash_and_given_up_after_a_second_at_once() {
+    if lab_plugins::absent(
+        "accepted_edits_are_set_again_after_a_crash_and_given_up_after_a_second_at_once",
+    ) {
+        return;
+    }
+    let mut cfg = summoner::supervisor::Config::new(child_bin(), SR, state_hasher());
+    cfg.request_param_edit_receipts = true;
+    cfg.backoff = [Duration::ZERO; 3];
+    let clock = summoner::clock::ManualClock::new();
+    cfg.clock = clock.clone();
+    let (bridge, rx) = common::start(cfg);
+    let mut seen = Vec::new();
+    let xml = vst3_ref(
+        &lab_plugins::at("vst3/summoner-lab-synth.vst3"),
+        &lab_cid(2, 0x50, 0),
+        "Summoner Lab Synth",
+    );
+    let mut chain = spec(&[&xml]);
+    chain.geometry = Geometry {
+        ch_in: 0,
+        ..Geometry::stereo(B as u32)
+    };
+    let send = |c: Command| bridge.send(c).map_err(|_| "busy").unwrap();
+    let ready = |e: &Event| matches!(e, Event::ChainReady { key: KEY, .. });
+    let values = |seen: &mut Vec<Event>| {
+        send(Command::ParamList {
+            key: KEY,
+            slot: 0,
+            offset: 0,
+            count: 2,
+        });
+        match wait_for(&rx, seen, |e| matches!(e, Event::ParamList { .. })) {
+            Event::ParamList { params, .. } => (params[0].value, params[1].value),
+            _ => unreachable!(),
+        }
+    };
+    send(Command::Load {
+        key: KEY,
+        spec: chain,
+        states: Vec::new(),
+    });
+    wait_for(&rx, &mut seen, ready);
+    let first = values(&mut seen);
+    for (request_id, plugin_id, value) in [(1, 0, 0.5), (2, 1, 0.25), (3, 0, 0.75)] {
+        send(Command::ParamSetCorrelated {
+            key: KEY,
+            slot: 0,
+            plugin_id,
+            value,
+            request_id,
+        });
+        wait_for(
+            &rx,
+            &mut seen,
+            |e| matches!(e, Event::ParamSetCorrelated { request_id: got, ok: true, .. } if *got == request_id),
+        );
+    }
+    let edited = values(&mut seen);
+    assert_ne!(edited, first);
+    for crash in 1..=2 {
+        seen.clear();
+        end_child(bridge.counters().child_pid());
+        wait_for(&rx, &mut seen, ready);
+        assert_eq!(values(&mut seen), edited, "after crash {crash}");
+        let again: Vec<u64> = seen
+            .iter()
+            .filter_map(|e| match e {
+                Event::ParamSetCorrelated {
+                    request_id,
+                    ok: true,
+                    ..
+                } => Some(*request_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(again, [2, 3], "the last value of each, in their order");
+        if crash == 1 {
+            clock.advance(Duration::from_secs(6));
+        }
+    }
+    // Within five seconds of the last time.
+    seen.clear();
+    end_child(bridge.counters().child_pid());
+    let dropped = wait_for(&rx, &mut seen, |e| matches!(e, Event::EditsDropped { .. }));
+    assert!(
+        matches!(&dropped, Event::EditsDropped { key: KEY, slot: 0, plugin, edits }
+            if plugin == "Summoner Lab Synth" && *edits == [(1, 2), (0, 3)]),
+        "{dropped:?}"
+    );
+    wait_for(&rx, &mut seen, ready);
+    assert_eq!(values(&mut seen), first, "without them");
+}

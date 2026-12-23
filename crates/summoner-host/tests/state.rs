@@ -147,6 +147,7 @@ fn a_kept_state_is_what_the_next_child_loads_and_plays() {
         slot: 0,
         incarnation: 1,
         blob: Arc::from(vst3_blob(Some(&gain_chunk(0.75)), None)),
+        edits_through: None,
     });
     std::thread::sleep(Duration::from_millis(100));
     plays_at(&link, 0.25);

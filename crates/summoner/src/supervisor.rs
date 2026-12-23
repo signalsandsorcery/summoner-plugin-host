@@ -910,6 +910,9 @@ pub enum Command {
         incarnation: u64,
         /// The bytes read (a whole state blob).
         blob: Arc<[u8]>,
+        /// The last accepted parameter edit of this slot those bytes hold, when the read proved one: a respawn sets
+        /// the later ones again on top of the state.
+        edits_through: Option<u64>,
     },
     /// Park a chain: it stays loaded, its thread stops running it.
     Park {
@@ -1389,7 +1392,20 @@ pub enum Event {
         /// The read-back, clamped to [0, 1].
         value: f32,
     },
-    /// Acceptance of a correlated set; this is not evidence of processor application.
+    /// Edits set again after a respawn are given up: the child died again within seconds of them. The next child starts
+    /// without them.
+    EditsDropped {
+        /// The chain's key.
+        key: u64,
+        /// The slot, in chain order.
+        slot: u32,
+        /// The plugin's name.
+        plugin: String,
+        /// Each edit's parameter id and request id.
+        edits: Vec<(u32, u64)>,
+    },
+    /// Acceptance of a correlated set; this is not evidence of processor application. After a respawn it also answers,
+    /// under the edit's own request id, an edit the supervisor set again.
     ParamSetCorrelated {
         /// The chain's key.
         key: u64,
@@ -2317,6 +2333,10 @@ enum Blame {
     None,
 }
 
+/// A child must live this long with the edits it was given again; one that dies sooner loses them
+/// ([`Event::EditsDropped`]).
+const REPLAY_PROOF: Duration = Duration::from_secs(5);
+
 /// What follows a death: the respawn backoff, or the exhausted state at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Respawn {
@@ -2375,6 +2395,36 @@ struct SlotEntry {
     remarked: bool,
     /// The editor was open at some point since the last completed read.
     editor_seen: bool,
+    /// The accepted correlated edits no stored state holds yet, the last value per parameter, in the order they were
+    /// made: a respawn sets them again after the slot's state, before the chain runs its first block.
+    edits: Vec<KeptEdit>,
+    /// The highest request id of an edit sent to the slot; `edits_void`: as it stood at the last whole `state.set`,
+    /// which replaces every edit up to it.
+    edit_request: u64,
+    edits_void: u64,
+    /// When this child's chain was given [`SlotEntry::edits`] again.
+    replayed_at: Option<Duration>,
+}
+
+/// An accepted parameter edit a respawn sets again ([`SlotEntry::edits`]).
+#[derive(Clone, Copy, Debug)]
+struct KeptEdit {
+    plugin_id: u32,
+    value: f32,
+    request_id: u64,
+    /// The slot instance's sequence for it.
+    sequence: u64,
+    /// It was set again on the running child, not made on it.
+    replayed: bool,
+}
+
+impl SlotEntry {
+    /// A state holds every edit up to `sequence` (none: no proof of any).
+    fn drop_edits_through(&mut self, sequence: Option<u64>) {
+        if let Some(through) = sequence {
+            self.edits.retain(|e| e.sequence > through);
+        }
+    }
 }
 
 struct Chain {
@@ -2979,6 +3029,9 @@ impl Supervisor {
         if let Some(ch) = self.chains.get_mut(&key) {
             ch.awaiting_states = sent;
         }
+        for i in 0..spec.slots.len() as u32 {
+            self.replay_edits(key, i);
+        }
         self.request(
             kind::CHAIN_PREPARE,
             &codec::ChainRef::new(key, true),
@@ -2986,6 +3039,115 @@ impl Supervisor {
             Vec::new(),
             Pending::Receipt,
         );
+    }
+
+    /// The slot's kept edits, set again on a child that was loaded without them ([`SlotEntry::edits`]).
+    /// Mutation `mutant_edits_not_replayed` (never in a normal build): never.
+    fn replay_edits(&mut self, key: u64, slot: u32) {
+        if self.quarantine.contains(&(key, slot)) || cfg!(mutant_edits_not_replayed) {
+            return;
+        }
+        let now = self.now();
+        let Some(s) = self
+            .chains
+            .get_mut(&key)
+            .and_then(|c| c.slots.get_mut(slot as usize))
+            .filter(|s| !s.edits.is_empty())
+        else {
+            return;
+        };
+        s.replayed_at = Some(now);
+        for e in &mut s.edits {
+            e.replayed = true;
+        }
+        for e in s.edits.clone() {
+            self.request(
+                kind::PARAM_SET,
+                &codec::ParamSet::new(key, slot, e.plugin_id, e.value),
+                &[],
+                Vec::new(),
+                Pending::ParamSet {
+                    key,
+                    slot,
+                    plugin_id: e.plugin_id,
+                    request_id: Some(e.request_id),
+                },
+            );
+        }
+    }
+
+    /// The answer to a correlated edit: accepted, it is kept for a respawn until a stored state holds it; refused (the
+    /// plugin no longer has the parameter), a kept one goes. An edit a later whole state replaced is not kept.
+    fn keep_edit(&mut self, at: (u64, u32), edit: KeptEdit, accepted: bool) {
+        let (key, slot) = at;
+        let Some(s) = self
+            .chains
+            .get_mut(&key)
+            .filter(|c| c.spec.role != codec::Role::Render)
+            .and_then(|c| c.slots.get_mut(slot as usize))
+        else {
+            return;
+        };
+        let old = s.edits.iter().position(|e| e.plugin_id == edit.plugin_id);
+        if old.is_some_and(|i| s.edits[i].request_id > edit.request_id) {
+            return;
+        }
+        if !accepted {
+            if let Some(i) = old.filter(|&i| s.edits[i].request_id == edit.request_id) {
+                s.edits.remove(i);
+            }
+            return;
+        }
+        if edit.request_id <= s.edits_void {
+            return;
+        }
+        match old {
+            // The answer to a replay: the same edit under this child's sequence, in its place.
+            Some(i) if s.edits[i].request_id == edit.request_id => {
+                s.edits[i].sequence = edit.sequence;
+            }
+            _ => {
+                if let Some(i) = old {
+                    s.edits.remove(i);
+                }
+                s.edits.push(edit);
+            }
+        }
+    }
+
+    /// A child that died within [`REPLAY_PROOF`] of being given edits again: those edits are suspect and go for good,
+    /// told as [`Event::EditsDropped`]. So an edit that crashes its plugin costs one respawn, never a loop.
+    fn drop_suspect_edits(&mut self) {
+        let now = self.now();
+        let mut dropped = Vec::new();
+        for (&key, ch) in &mut self.chains {
+            for (i, s) in ch.slots.iter_mut().enumerate() {
+                let Some(at) = s.replayed_at.take() else {
+                    continue;
+                };
+                if now.saturating_sub(at) >= REPLAY_PROOF || cfg!(mutant_suspect_edits_kept) {
+                    continue;
+                }
+                let gone: Vec<(u32, u64)> = s
+                    .edits
+                    .iter()
+                    .filter(|e| e.replayed)
+                    .map(|e| (e.plugin_id, e.request_id))
+                    .collect();
+                s.edits.retain(|e| !e.replayed);
+                if !gone.is_empty() {
+                    dropped.push((key, i as u32, s.name.clone(), gone));
+                }
+            }
+        }
+        for (key, slot, plugin, edits) in dropped {
+            self.emit(Event::EditsDropped {
+                key,
+                slot,
+                plugin,
+                edits,
+            });
+        }
     }
 
     /// `state.set {mode: sasp}` (the one production mode). The package blob is checked first: a refused one is
@@ -3164,6 +3326,10 @@ impl Supervisor {
                         partial: false,
                         remarked: false,
                         editor_seen: false,
+                        edits: Vec::new(),
+                        edit_request: 0,
+                        edits_void: 0,
+                        replayed_at: None,
                     })
                     .collect();
                 for st in states {
@@ -3250,6 +3416,8 @@ impl Supervisor {
                 {
                     s.state = Some(state.clone());
                     s.applied = false;
+                    s.edits.clear();
+                    s.edits_void = s.edit_request;
                     // Before the verified hello only the table changes; the hello's load pass sends it.
                     if !self.quarantine.contains(&(key, state.slot)) && self.verified() {
                         let _ = self.send_state(key, &state);
@@ -3261,7 +3429,8 @@ impl Supervisor {
                 slot,
                 incarnation,
                 blob,
-            } => self.keep_state(key, slot, incarnation, blob),
+                edits_through,
+            } => self.keep_state(key, slot, incarnation, blob, edits_through),
             Command::Park { key } => {
                 let verified = self.verified();
                 if let Some(ch) = self.chains.get_mut(&key) {
@@ -3536,6 +3705,10 @@ impl Supervisor {
                 self.last_attribution = None;
                 self.attribution_run = 0;
                 self.counters.attribution_run.store(0, Ordering::Relaxed);
+                // An asked-for restart says nothing against the edits this child was given again.
+                for s in self.chains.values_mut().flat_map(|c| c.slots.iter_mut()) {
+                    s.replayed_at = None;
+                }
                 if self.child.as_ref().is_some_and(|c| !c.dead) {
                     self.kill(DownReason::Crash);
                 }
@@ -4340,7 +4513,14 @@ impl Supervisor {
 
     /// [`Command::KeepState`]. The slot keeps the generation of its last set, so an answer still on its way settles
     /// as before.
-    fn keep_state(&mut self, key: u64, slot: u32, incarnation: u64, blob: Arc<[u8]>) {
+    fn keep_state(
+        &mut self,
+        key: u64,
+        slot: u32,
+        incarnation: u64,
+        blob: Arc<[u8]>,
+        edits_through: Option<u64>,
+    ) {
         if state_blob::check(&blob).is_err() {
             return;
         }
@@ -4357,12 +4537,12 @@ impl Supervisor {
             blob,
         };
         s.state = Some(state.clone());
-        // Before the verified hello only the table changes; the hello's load pass sends it.
-        if incarnation != self.incarnation
-            && !self.quarantine.contains(&(key, slot))
-            && self.verified()
-        {
+        if incarnation == self.incarnation {
+            s.drop_edits_through(edits_through);
+        } else if !self.quarantine.contains(&(key, slot)) && self.verified() {
+            // Before the verified hello only the table changes; the hello's load pass sends it.
             let _ = self.send_state(key, &state);
+            self.replay_edits(key, slot);
         }
     }
 
@@ -4511,6 +4691,11 @@ impl Supervisor {
             return;
         }
         ch.ready = true;
+        // The proof a replay needs runs from the chain's first block, not from a slow load.
+        let now = self.cfg.clock.now();
+        for s in ch.slots.iter_mut().filter(|s| s.replayed_at.is_some()) {
+            s.replayed_at = Some(now);
+        }
         let names = ch.slots.iter().map(|s| s.name.clone()).collect();
         let slots = ch
             .slots
@@ -4950,6 +5135,13 @@ impl Supervisor {
             self.emit_param_set(key, slot, plugin_id, request_id, None);
             return;
         }
+        if let Some(s) = self
+            .chains
+            .get_mut(&key)
+            .and_then(|c| c.slots.get_mut(slot as usize))
+        {
+            s.edit_request = s.edit_request.max(request_id.unwrap_or(0));
+        }
         self.request(
             kind::PARAM_SET,
             &codec::ParamSet::new(key, slot, plugin_id, value.clamp(0.0, 1.0)),
@@ -4981,6 +5173,22 @@ impl Supervisor {
                 "{stderr_tag}: param.set chain {key} slot {slot} id {plugin_id} refused: {}",
                 e.message
             );
+        }
+        if let Some(request_id) = request_id {
+            let sequence = reply
+                .as_ref()
+                .and_then(|m| m.param_edit_seq)
+                .filter(|seq| *seq != 0 && self.param_edit_receipts());
+            let edit = KeptEdit {
+                plugin_id,
+                value: reply.as_ref().map_or(0.0, |m| m.value.clamp(0.0, 1.0)),
+                request_id,
+                sequence: sequence.unwrap_or(0),
+                replayed: false,
+            };
+            if reply.is_none() || sequence.is_some() {
+                self.keep_edit((key, slot), edit, reply.is_some());
+            }
         }
         self.emit_param_set(key, slot, plugin_id, request_id, reply);
     }
@@ -5322,6 +5530,7 @@ impl Supervisor {
         // An incompatible child arms nothing; the exhausted state is set, also before any event.
         #[cfg(not(mutant_emit_before_arm))]
         let exhausted = self.after_death_state(respawn);
+        self.drop_suspect_edits();
         self.counters.child_deaths.fetch_add(1, Ordering::Relaxed);
         self.counters.spurious_wakes.store(
             child_page.word64(P_SPURIOUS_WAKES).load(Ordering::Relaxed),
@@ -6154,6 +6363,18 @@ impl Supervisor {
     fn log_event(&self, e: &Event) {
         match e {
             Event::SlotNoticesChanged { .. } => {}
+            Event::EditsDropped {
+                key, slot, edits, ..
+            } => {
+                rec!(
+                    self,
+                    Level::Warn,
+                    "bridge.editsDropped",
+                    chain = *key,
+                    slot = *slot,
+                    count = edits.len() as u64
+                )
+            }
             Event::ChildUp {
                 pid, incarnation, ..
             } => {

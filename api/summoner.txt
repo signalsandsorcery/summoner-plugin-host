@@ -282,6 +282,7 @@ pub field summoner::supervisor::Command::FinalizeRender::reply: std::sync::mpsc:
 pub field summoner::supervisor::Command::GetState::key: u64
 pub field summoner::supervisor::Command::GetState::slot: u32
 pub field summoner::supervisor::Command::KeepState::blob: alloc::rcs::arc::Arc<[u8]>
+pub field summoner::supervisor::Command::KeepState::edits_through: core::option::Option<u64>
 pub field summoner::supervisor::Command::KeepState::incarnation: u64
 pub field summoner::supervisor::Command::KeepState::key: u64
 pub field summoner::supervisor::Command::KeepState::slot: u32
@@ -381,6 +382,10 @@ pub field summoner::supervisor::Event::EditorGone::key: u64
 pub field summoner::supervisor::Event::EditorGone::slot: u32
 pub field summoner::supervisor::Event::EditorUnavailable::key: u64
 pub field summoner::supervisor::Event::EditorUnavailable::slot: u32
+pub field summoner::supervisor::Event::EditsDropped::edits: alloc::vec::Vec<(u32, u64)>
+pub field summoner::supervisor::Event::EditsDropped::key: u64
+pub field summoner::supervisor::Event::EditsDropped::plugin: alloc::string::String
+pub field summoner::supervisor::Event::EditsDropped::slot: u32
 pub field summoner::supervisor::Event::EditorWindow::incarnation: u64
 pub field summoner::supervisor::Event::EditorWindow::key: u64
 pub field summoner::supervisor::Event::EditorWindow::slot: u32
@@ -679,6 +684,7 @@ pub variant summoner::supervisor::Event::EditorClosed {}
 pub variant summoner::supervisor::Event::EditorGone {}
 pub variant summoner::supervisor::Event::EditorUnavailable {}
 pub variant summoner::supervisor::Event::EditorWindow {}
+pub variant summoner::supervisor::Event::EditsDropped {}
 pub variant summoner::supervisor::Event::Exhausted
 pub variant summoner::supervisor::Event::HostRestarted {}
 pub variant summoner::supervisor::Event::LatencyChanged {}

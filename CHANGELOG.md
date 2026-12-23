@@ -25,6 +25,10 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 - `summoner::supervisor::Command::KeepState`: the application tells the supervisor which state it read from a live slot
   and stored. A host program that starts after a crash loads that state. Without it the plugin came back with the
   state it was last sent, so settings changed and saved since were lost.
+- Accepted correlated parameter edits (`Command::ParamSetCorrelated`) that no stored state holds yet are set again after
+  a crash, after the slot's state and before the chain is prepared, each answered under its own request id.
+  `KeepState::edits_through` names the last edit a stored state holds. A host program that ends within five seconds of
+  getting them loses them: `Event::EditsDropped` names each.
 
 ## 0.4.3
 
