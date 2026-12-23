@@ -181,6 +181,7 @@ impl Told {
         let turns = turns + u64::from(ended.is_some());
         self.word
             .store(turns << 1 | u64::from(held), Ordering::SeqCst);
+        // After the word: see `read`.
         self.seen
             .store(l.presses.wrapping_add(l.others), Ordering::SeqCst);
     }
@@ -188,9 +189,10 @@ impl Told {
     /// (turns, the last one's generation, a hand is in a turn now). `open`: the window is. A turn outlives its closing
     /// window until the look that ends it: it is told as ended, never as gone first.
     pub fn read(&self, open: bool) -> (u64, u64, bool) {
+        // The events before the word, as `store` writes them after it: events that were seen are in the word read next.
+        let unseen = self.hand.events() != self.seen.load(Ordering::SeqCst);
         let word = self.word.load(Ordering::SeqCst);
         let gen_at = self.turn_gen.load(Ordering::SeqCst);
-        let unseen = self.hand.events() != self.seen.load(Ordering::SeqCst);
         let held = word & 1 != 0 || (open && unseen);
         (word >> 1, gen_at, held)
     }
