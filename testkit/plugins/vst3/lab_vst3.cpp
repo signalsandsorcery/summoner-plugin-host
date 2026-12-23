@@ -1155,7 +1155,7 @@ using namespace sas::lab::vst3;
 #define SUMMONER_LAB_SUB "Fx"
 #endif
 
-BEGIN_FACTORY_DEF("Summoner Lab", "https://github.com/shiehn/summoner-plugin-host", "mailto:none")
+BEGIN_FACTORY_DEF("Summoner Lab", "https://github.com/signalsandsorcery/summoner-plugin-host", "mailto:none")
 #if defined(SUMMONER_LAB_FIXTURE)
     // A scan fixture (a bundle of its own, so the hostile bundle's constructor crash cannot pre-empt it): one
     // processor, as SUMMONER_LAB_FIXTURE_CREATE builds it.
