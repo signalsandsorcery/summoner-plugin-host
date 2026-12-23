@@ -20,6 +20,7 @@ pub mod fswatch_v2;
 pub mod lab_plugins;
 
 pub mod drive;
+pub mod link;
 pub mod null_harness;
 
 /// Further names of the death switch that every Rig child gets (set to `kill`, like the switch itself, unless the rig

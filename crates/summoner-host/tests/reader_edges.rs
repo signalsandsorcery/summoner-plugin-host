@@ -1,4 +1,4 @@
-//! The reader's edges. The child is spawned as the host application spawns it ([`Link`]: on unix
+//! The reader's edges. The child is spawned as the host application spawns it ([`common::link`]: on unix
 //! `runecraft_ipc::process::unix::spawn_stdio_only`, a socketpair on descriptor 3; on Windows the floor's named pipe
 //! and its kill-on-close job) and driven with summoner-proto's codec, by hand:
 //! - a control message the kernel truncates (MSG_CTRUNC: more descriptors than the child's control buffer holds)
@@ -15,6 +15,7 @@
 
 mod common;
 
+use common::link::Link;
 use common::*;
 use runecraft_ipc::channel::Transferable;
 use runecraft_ipc::process::ChildExit;
@@ -25,143 +26,6 @@ use std::time::{Duration, Instant};
 use summoner_proto::codec::{self, Direction, Frame, kind};
 use summoner_proto::layout::Geometry;
 use summoner_rt::region::{ChildPage, Region};
-
-/// The child process and this end of its channel.
-#[cfg(unix)]
-struct Link {
-    pid: u32,
-    sock: std::os::unix::net::UnixStream,
-}
-
-#[cfg(unix)]
-impl Link {
-    fn spawn(home: &std::path::Path, args: &[&str], extra_env: &[(&str, &str)]) -> Link {
-        use std::os::fd::AsFd;
-        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
-            ("HOME".into(), home.into()),
-            ("CFFIXED_USER_HOME".into(), home.into()),
-            ("SUMMONER_LAB_DEATH".into(), "kill".into()),
-        ];
-        env.extend(extra_env.iter().map(|(k, v)| (k.into(), v.into())));
-        let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
-        let pid = runecraft_ipc::process::unix::spawn_stdio_only(
-            &child_bin(),
-            &args,
-            &env,
-            theirs.as_fd(),
-            None,
-        )
-        .expect("spawn");
-        drop(theirs);
-        ours.set_read_timeout(Some(Duration::from_millis(200)))
-            .unwrap();
-        Link { pid, sock: ours }
-    }
-
-    /// `frame` with `objs` (its first byte carries the descriptor, as the supervisor sends one).
-    fn send(&mut self, frame: &[u8], objs: &[&Transferable]) {
-        use std::io::Write;
-        use std::os::fd::AsFd;
-        let sent = match objs {
-            [] => 0,
-            [one] => runecraft_ipc::uds::send_with_fd(&self.sock, frame, one.as_fd()).unwrap(),
-            more => panic!("{} descriptors on one frame", more.len()),
-        };
-        self.sock.write_all(&frame[sent..]).unwrap();
-    }
-
-    /// The bytes that came within a short wait: `Some(0)` when the child's end is closed, `None` when nothing came.
-    fn recv(&mut self, buf: &mut [u8]) -> Option<usize> {
-        std::io::Read::read(&mut self.sock, buf).ok()
-    }
-
-    /// Our end closed: the child reads the end of the stream.
-    fn close(&mut self) {
-        self.sock.shutdown(std::net::Shutdown::Both).unwrap();
-    }
-
-    fn exit(&self) -> ChildExit {
-        runecraft_ipc::process::unix::wait_child(self.pid).expect("reap our child")
-    }
-
-    /// Ends our own child, by its recorded pid; harmless if it is gone already.
-    fn kill(&self) {
-        common::sigkill(self.pid);
-        let _ = runecraft_ipc::process::unix::wait_child(self.pid);
-    }
-}
-
-/// The child process and this end of its channel.
-#[cfg(windows)]
-struct Link {
-    child: runecraft_ipc::process::Child,
-    /// `None` once closed.
-    ends: Option<(
-        runecraft_ipc::channel::ChanTx,
-        runecraft_ipc::channel::ChanRx,
-    )>,
-}
-
-#[cfg(windows)]
-impl Link {
-    fn spawn(home: &std::path::Path, args: &[&str], extra_env: &[(&str, &str)]) -> Link {
-        let (parent, end) = runecraft_ipc::channel::channel_pair().expect("a channel pair");
-        // The system's own variables stay: a Windows process needs some of them to load its libraries.
-        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
-        for name in ["HOME", "TMP", "TEMP"] {
-            env.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
-            env.push((name.into(), home.into()));
-        }
-        env.push(("SUMMONER_LAB_DEATH".into(), "kill".into()));
-        env.extend(extra_env.iter().map(|(k, v)| (k.into(), v.into())));
-        let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
-        let child = runecraft_ipc::process::spawn_child(
-            &runecraft_ipc::process::Spawn::new(&child_bin(), &args, &env),
-            end,
-        )
-        .expect("spawn");
-        let ends = parent.bind(&child).expect("the child connects");
-        Link {
-            child,
-            ends: Some(ends),
-        }
-    }
-
-    fn send(&mut self, frame: &[u8], objs: &[&Transferable]) {
-        let (tx, _) = self.ends.as_mut().expect("an open channel");
-        tx.send(frame, objs, Instant::now() + Duration::from_secs(10))
-            .unwrap();
-    }
-
-    /// The bytes that came within a short wait: `Some(0)` when the child's end is closed, `None` when nothing came.
-    fn recv(&mut self, buf: &mut [u8]) -> Option<usize> {
-        use runecraft_ipc::channel::RecvStatus;
-        let (_, rx) = self.ends.as_mut()?;
-        let until = Instant::now() + Duration::from_millis(200);
-        match rx.recv(buf, &mut Vec::new(), Some(until)) {
-            Ok(RecvStatus::Data(n)) => Some(n),
-            Ok(RecvStatus::TimedOut) => None,
-            _ => Some(0),
-        }
-    }
-
-    /// Our end closed: the child reads the end of the stream.
-    fn close(&mut self) {
-        self.ends = None;
-    }
-
-    fn exit(&self) -> ChildExit {
-        self.child
-            .wait(Some(Instant::now() + Duration::from_secs(10)))
-            .expect("wait")
-            .expect("the child ends within 10 s")
-    }
-
-    fn kill(&self) {
-        self.child.kill();
-    }
-}
 
 struct Child {
     link: Link,
@@ -202,7 +66,14 @@ impl Child {
         extra_env: &[(&str, &str)],
     ) -> (Child, Transferable) {
         let home = scratch(name);
-        let link = Link::spawn(&home, args, extra_env);
+        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
+            ("HOME".into(), home.clone().into()),
+            ("CFFIXED_USER_HOME".into(), home.clone().into()),
+            ("SUMMONER_LAB_DEATH".into(), "kill".into()),
+        ];
+        env.extend(extra_env.iter().map(|(k, v)| (k.into(), v.into())));
+        let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
+        let link = Link::spawn(&args, env, &home);
         let (page, pfd) = ChildPage::create().expect("the child page");
         let c = Child {
             link,
@@ -248,7 +119,7 @@ s.sendall(frame[1:])
     /// descriptor closed between the listing and its link read is not counted.
     #[cfg(unix)]
     fn open_fds(&self) -> usize {
-        let proc_dir = PathBuf::from(format!("/proc/{}/fd", self.link.pid));
+        let proc_dir = PathBuf::from(format!("/proc/{}/fd", self.link.pid()));
         if proc_dir.is_dir() {
             return std::fs::read_dir(proc_dir)
                 .unwrap()
@@ -263,7 +134,7 @@ s.sendall(frame[1:])
             .args([
                 "-a",
                 "-p",
-                &self.link.pid.to_string(),
+                &self.link.pid().to_string(),
                 "-d",
                 "0-65535",
                 "-F",
@@ -665,7 +536,7 @@ os.kill(pid, signal.SIGCONT)
             "-I",
             "-c",
             py,
-            &c.link.pid.to_string(),
+            &c.link.pid().to_string(),
             &hex(&a),
             &hex(&b),
         ])
@@ -1205,7 +1076,7 @@ fn a_nested_fault_on_a_chain_thread_dies_of_the_second_signal_with_one_log() {
         "died of the second signal"
     );
     let log = std::fs::read_to_string(
-        logs.join(summoner_proto::host_names::crash_log_name(c.link.pid)),
+        logs.join(summoner_proto::host_names::crash_log_name(c.link.pid())),
     )
     .expect("the crash log");
     assert_eq!(

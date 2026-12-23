@@ -1,30 +1,49 @@
-//! `summoner-host --scan` (the scan child): spawned as the host application will spawn it
-//! (`runecraft_ipc::process::unix::spawn_stdio_only`, a socketpair on descriptor 3), driven over the host application's
-//! framing with summoner-proto's codec, every frame back checked with `codec::check_to_host`. The lab's own bundles
+//! `summoner-host --scan` (the scan child): spawned as the host application will spawn it ([`common::link`]), driven over
+//! the host application's framing with summoner-proto's codec, every frame back checked with `codec::check_to_host`. The lab's own bundles
 //! only; the recorders injected (no plugin folder, no WindowServer lookup); SUMMONER_LAB_DEATH=kill except in the one
 //! real-signal breadcrumb case.
-// The host over a unix socket on fd 3 (socketpairs, descriptor passing, process groups): unix only. The
-// Windows host is driven through the supervisor (the other tests) and tests/windows_*.rs.
-#![cfg(unix)]
+// Unix only are the tests that read the child's stderr through a shell or name it another parent: on Windows the
+// kill-on-close job ends a scan child as it ends a live one (tests/windows_process_model.rs).
 #![forbid(unsafe_code)]
 
 mod common;
 
+use common::link::Link;
 use common::*;
-use std::os::fd::AsFd;
+use runecraft_ipc::process::ChildExit;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use summoner_proto::codec::{self, Direction, Frame, ScanFormat, ScannedOutcome, kind};
 
 struct ScanChild {
-    pid: u32,
-    sock: UnixStream,
+    link: Link,
     dec: codec::Decoder,
     pending: Vec<Frame>,
     home: PathBuf,
     look: PathBuf,
     fs: PathBuf,
+}
+
+/// A test's own home for its child, under the repository's build folder.
+fn home_of(name: &str) -> PathBuf {
+    canonical(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../.."
+    )))
+    .join("target.noindex")
+    .join(format!("scan-mode-{name}"))
+}
+
+/// An absolute path on this system that names nothing.
+fn nowhere(name: &str) -> String {
+    let root = if cfg!(windows) {
+        "C:\\nonexistent\\"
+    } else {
+        "/nonexistent/"
+    };
+    format!("{root}{name}")
 }
 
 fn plugin(rel: &str) -> String {
@@ -43,11 +62,10 @@ impl ScanChild {
         real_deaths: bool,
         extra: &[(&str, &str)],
     ) -> ScanChild {
-        let home = repo().join(format!("target.noindex/scan-mode-{name}"));
+        let home = home_of(name);
         let _ = std::fs::remove_dir_all(&home);
         // The crash handler writes into $HOME/Library/Logs (made beforehand, as the Rig does: a handler cannot).
         std::fs::create_dir_all(home.join("Library/Logs")).unwrap();
-        let (ours, theirs) = UnixStream::pair().unwrap();
         let plugins = lab_plugins::dir();
         let (look, fs) = (home.join("look.log"), home.join("fs.log"));
         let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
@@ -72,20 +90,9 @@ impl ScanChild {
         env.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
         let mut argv: Vec<std::ffi::OsString> = vec!["--scan".into()];
         argv.extend(args.iter().map(|a| a.into()));
-        let pid = runecraft_ipc::process::unix::spawn_stdio_only(
-            &child_bin(),
-            &argv,
-            &env,
-            theirs.as_fd(),
-            None,
-        )
-        .expect("spawn");
-        drop(theirs);
-        ours.set_read_timeout(Some(Duration::from_millis(200)))
-            .unwrap();
+        let link = Link::spawn(&argv, env, &home.join("Library/Logs"));
         ScanChild {
-            pid,
-            sock: ours,
+            link,
             dec: codec::Decoder::new(Direction::ToHost),
             pending: Vec::new(),
             home,
@@ -95,13 +102,11 @@ impl ScanChild {
     }
 
     fn send<T: serde::Serialize>(&mut self, k: u16, id: u64, meta: &T) {
-        use std::io::Write;
-        let _ = self.sock.write_all(&codec::encode_msg(k, 0, id, meta, &[]));
+        self.link.send(&codec::encode_msg(k, 0, id, meta, &[]), &[]);
     }
 
     /// The next frame for request `id`, within `within`, checked by the host application's own validation.
     fn reply(&mut self, id: u64, within: Duration) -> Option<Frame> {
-        use std::io::Read;
         let until = Instant::now() + within;
         loop {
             if let Some(i) = self.pending.iter().position(|f| f.header.id == id) {
@@ -114,15 +119,15 @@ impl ScanChild {
                 return None;
             }
             let mut buf = [0u8; 65536];
-            match self.sock.read(&mut buf) {
-                Ok(0) => return None,
-                Ok(n) => {
+            match self.link.recv(&mut buf) {
+                Some(0) => return None,
+                Some(n) => {
                     let p = &mut self.pending;
                     self.dec
                         .feed(&buf[..n], &mut |f| p.push(f))
                         .expect("a frame");
                 }
-                Err(_) => {}
+                None => {}
             }
         }
     }
@@ -137,7 +142,6 @@ impl ScanChild {
 
     /// The next EVENT of kind `k` (id 0), within `within`, checked by the host application's validation.
     fn event(&mut self, k: u16, within: Duration) -> Option<Frame> {
-        use std::io::Read;
         let until = Instant::now() + within;
         loop {
             if let Some(i) = self
@@ -154,15 +158,15 @@ impl ScanChild {
                 return None;
             }
             let mut buf = [0u8; 65536];
-            match self.sock.read(&mut buf) {
-                Ok(0) => return None,
-                Ok(n) => {
+            match self.link.recv(&mut buf) {
+                Some(0) => return None,
+                Some(n) => {
                     let p = &mut self.pending;
                     self.dec
                         .feed(&buf[..n], &mut |f| p.push(f))
                         .expect("a frame");
                 }
-                Err(_) => {}
+                None => {}
             }
         }
     }
@@ -204,11 +208,11 @@ impl ScanChild {
             self.reply(id, Duration::from_secs(5)).is_some(),
             "shutdown's reply"
         );
-        assert_eq!(self.exit(), runecraft_ipc::process::ChildExit::Exited(0));
+        assert_eq!(self.exit(), ChildExit::Exited(0));
     }
 
-    fn exit(&self) -> runecraft_ipc::process::ChildExit {
-        runecraft_ipc::process::unix::wait_child(self.pid).expect("reap")
+    fn exit(&self) -> ChildExit {
+        self.link.exit()
     }
 
     /// No plugin folder in the file log, no WindowServer in the lookups (the recorders' logs).
@@ -229,9 +233,7 @@ impl ScanChild {
 
 impl Drop for ScanChild {
     fn drop(&mut self) {
-        // Our own child, by its recorded pid (never by name); harmless if it is gone already.
-        common::sigkill(self.pid);
-        let _ = runecraft_ipc::process::unix::wait_child(self.pid);
+        self.link.kill();
         let _ = std::fs::remove_dir_all(&self.home);
     }
 }
@@ -276,7 +278,7 @@ fn hello_scan_scanned_shutdown_for_the_lab_gain_vst3_and_au() {
             c.reply(8, Duration::from_secs(5)).is_some(),
             "shutdown's reply"
         );
-        assert_eq!(c.exit(), runecraft_ipc::process::ChildExit::Exited(0));
+        assert_eq!(c.exit(), ChildExit::Exited(0));
         c.recorders_clean();
     }
 }
@@ -305,7 +307,7 @@ fn the_scan_childs_threads_are_armed_with_the_handlers_stack() {
         c.reply(8, Duration::from_secs(5)).is_some(),
         "shutdown's reply"
     );
-    assert_eq!(c.exit(), runecraft_ipc::process::ChildExit::Exited(0));
+    assert_eq!(c.exit(), ChildExit::Exited(0));
     let text = std::fs::read_to_string(&log).expect("the threads logged their arming");
     let armed = armed_threads(&text);
     for thread in ["hc-orphan", "hc-scan-deadline"] {
@@ -373,7 +375,7 @@ fn a_step_past_its_deadline_exits_75_and_a_hostile_constructor_is_a_crash() {
     );
     assert_eq!(
         c.exit(),
-        runecraft_ipc::process::ChildExit::Exited(75),
+        ChildExit::Exited(75),
         "the child's own step deadline"
     );
     let mut c = ScanChild::spawn("hostile", &[], false);
@@ -388,7 +390,11 @@ fn a_step_past_its_deadline_exits_75_and_a_hostile_constructor_is_a_crash() {
     );
     assert_eq!(
         c.exit(),
-        runecraft_ipc::process::ChildExit::Signaled(9),
+        if cfg!(windows) {
+            ChildExit::Exited(9)
+        } else {
+            ChildExit::Signaled(9)
+        },
         "a quiet death (SUMMONER_LAB_DEATH)"
     );
 }
@@ -406,12 +412,17 @@ fn a_crash_during_a_scan_is_logged_with_its_bundle() {
     assert!(c.scan(2, ScanFormat::Vst3, &path).is_none());
     assert_eq!(
         c.exit(),
-        runecraft_ipc::process::ChildExit::Signaled(6),
-        "a real SIGABRT"
+        if cfg!(windows) {
+            // The C runtime's abort ends in a fast fail (STATUS_STACK_BUFFER_OVERRUN).
+            ChildExit::Exception(0xC000_0409)
+        } else {
+            ChildExit::Signaled(6)
+        },
+        "a real abort"
     );
     let log = c.home.join(format!(
         "Library/Logs/{}",
-        summoner_proto::host_names::crash_log_name(c.pid)
+        summoner_proto::host_names::crash_log_name(c.link.pid())
     ));
     let until = Instant::now() + Duration::from_secs(5);
     let text = loop {
@@ -421,13 +432,19 @@ fn a_crash_during_a_scan_is_logged_with_its_bundle() {
             _ => std::thread::sleep(Duration::from_millis(20)),
         }
     };
-    assert!(text.contains("Signal: SIGABRT"), "{text}");
+    let signal = if cfg!(windows) {
+        "Signal: abort"
+    } else {
+        "Signal: SIGABRT"
+    };
+    assert!(text.contains(signal), "{text}");
     assert!(
         text.contains(&format!("plugin-op: plugin.scan {path}")),
         "the breadcrumb names the bundle:\n{text}"
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn an_orphaned_scan_child_exits_3() {
     if lab_plugins::absent("an_orphaned_scan_child_exits_3") {
@@ -443,37 +460,20 @@ fn an_orphaned_scan_child_exits_3() {
     c.hello();
     parent.kill().unwrap();
     parent.wait().unwrap();
-    assert_eq!(
-        c.exit(),
-        runecraft_ipc::process::ChildExit::Exited(3),
-        "the orphan watch"
-    );
+    assert_eq!(c.exit(), ChildExit::Exited(3), "the orphan watch");
 }
 
 /// The live child refuses `scan` (the live child never scans).
 #[test]
 fn the_live_child_refuses_a_scan() {
-    let (ours, theirs) = UnixStream::pair().unwrap();
-    let home = repo().join("target.noindex/scan-mode-live");
+    let home = home_of("live");
     std::fs::create_dir_all(&home).unwrap();
-    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
+    let env = vec![
         ("HOME".into(), home.clone().into()),
         ("CFFIXED_USER_HOME".into(), home.clone().into()),
     ];
-    let pid = runecraft_ipc::process::unix::spawn_stdio_only(
-        &child_bin(),
-        &[],
-        &env,
-        theirs.as_fd(),
-        None,
-    )
-    .unwrap();
-    drop(theirs);
-    ours.set_read_timeout(Some(Duration::from_millis(200)))
-        .unwrap();
     let mut c = ScanChild {
-        pid,
-        sock: ours,
+        link: Link::spawn(&[], env, &home),
         dec: codec::Decoder::new(Direction::ToHost),
         pending: Vec::new(),
         home,
@@ -495,6 +495,7 @@ fn the_live_child_refuses_a_scan() {
 /// during a scan; one .ips, ledgered), and the report (signal, backtrace, breadcrumb) found on the child's stderr,
 /// with the notice saying the log was NOT written. stderr is captured by starting the child through /bin/sh, which
 /// moves the socket from stdin to descriptor 3 and execs it (the supervisor's child backend does the same).
+#[cfg(unix)]
 #[test]
 fn a_crash_log_that_cannot_be_opened_goes_to_stderr_whole() {
     if lab_plugins::absent("a_crash_log_that_cannot_be_opened_goes_to_stderr_whole") {
@@ -593,69 +594,61 @@ fn frame_bytes(f: &Frame) -> Vec<u8> {
 /// What [`raw_oversized_scan`] saw.
 struct Raw {
     bytes: Vec<u8>,
-    exit: runecraft_ipc::process::ChildExit,
-    /// From the header-only `scanned`'s arrival to the child's EOF.
+    exit: ChildExit,
+    /// From the header-only `scanned`'s arrival to the child's EOF (Windows: to its exit).
     header_to_eof: Duration,
 }
 
 /// A raw conversation with a child whose one class is repeated `repeat` times, NOT offered form B (the header-only case):
-/// hello, scan, then read to the child's EOF. When the oversized header has arrived, `close` shuts our write side (the
+/// hello, scan, then read to the child's EOF. When the oversized header has arrived, `close` ends our writing (the
 /// host application's EOF, as the child sees it); otherwise we hold the connection open and the child's own bound ends
 /// it.
 fn raw_oversized_scan(name: &str, repeat: usize, close: bool) -> Raw {
-    use std::io::{Read, Write};
-    let home = repo().join(format!("target.noindex/scan-mode-{name}"));
+    let home = home_of(name);
     let env = oversize_env(&home, repeat);
-    let (mut ours, theirs) = UnixStream::pair().unwrap();
-    let argv: Vec<std::ffi::OsString> = vec!["--scan".into()];
-    let pid = runecraft_ipc::process::unix::spawn_stdio_only(
-        &child_bin(),
-        &argv,
-        &env,
-        theirs.as_fd(),
-        None,
-    )
-    .expect("spawn");
-    drop(theirs);
+    let mut link = Link::spawn(&["--scan".into()], env, &home);
     let path = plugin("vst3/summoner-lab-gain.vst3");
-    ours.write_all(&codec::encode_msg(
-        kind::HELLO,
-        0,
-        1,
-        &codec::Hello::new("scan".into(), 0),
+    link.send(
+        &codec::encode_msg(kind::HELLO, 0, 1, &codec::Hello::new("scan".into(), 0), &[]),
         &[],
-    ))
-    .unwrap();
-    ours.write_all(&codec::encode_msg(
-        kind::SCAN,
-        0,
-        2,
-        &codec::Scan::new(ScanFormat::Vst3, &path).unwrap(),
+    );
+    link.send(
+        &codec::encode_msg(
+            kind::SCAN,
+            0,
+            2,
+            &codec::Scan::new(ScanFormat::Vst3, &path).unwrap(),
+            &[],
+        ),
         &[],
-    ))
-    .unwrap();
-    ours.set_read_timeout(Some(Duration::from_secs(60)))
-        .unwrap();
+    );
+    let until = Instant::now() + Duration::from_secs(60);
     let mut bytes = Vec::new();
     let mut header_at = None;
     let mut buf = [0u8; 65536];
     let eof_at = loop {
-        match ours.read(&mut buf) {
-            Ok(0) => break Instant::now(),
-            Ok(n) => bytes.extend_from_slice(&buf[..n]),
-            Err(e) => panic!("{name}: no EOF from the child: {e}"),
+        match link.recv(&mut buf) {
+            Some(0) => break Instant::now(),
+            Some(n) => bytes.extend_from_slice(&buf[..n]),
+            None => assert!(Instant::now() < until, "{name}: no EOF from the child"),
         }
         if header_at.is_none() {
             let mut d = codec::Decoder::new(Direction::ToHost);
             if d.feed(&bytes, &mut |_| {}).is_err() && d.oversized_meta_header().is_some() {
                 header_at = Some(Instant::now());
                 if close {
-                    ours.shutdown(std::net::Shutdown::Write).unwrap();
+                    link.finish();
                 }
             }
         }
     };
-    let exit = runecraft_ipc::process::unix::wait_child(pid).expect("reap our child");
+    let exit = link.exit();
+    // A pipe closed whole shows no end of the child's: its exit is the end.
+    let eof_at = if cfg!(windows) {
+        Instant::now()
+    } else {
+        eof_at
+    };
     let _ = std::fs::remove_dir_all(&home);
     Raw {
         bytes,
@@ -667,11 +660,7 @@ fn raw_oversized_scan(name: &str, repeat: usize, close: bool) -> Raw {
 /// The checks every raw oversized scan passes: every frame before it decodes, the decoder refuses the header for its
 /// size alone (`oversized_meta_header` names it: `scanned`, an event, id 0, blob 0), and nothing follows it.
 fn assert_header_alone(r: &Raw) {
-    assert_eq!(
-        r.exit,
-        runecraft_ipc::process::ChildExit::Exited(0),
-        "exit 0, never 101"
-    );
+    assert_eq!(r.exit, ChildExit::Exited(0), "exit 0, never 101");
     let mut dec = codec::Decoder::new(Direction::ToHost);
     let mut frames: Vec<Frame> = Vec::new();
     let res = dec.feed(&r.bytes, &mut |f| frames.push(f));
@@ -767,7 +756,7 @@ fn form_b_with_0_1_and_many_classes_is_byte_equal_to_the_cores_encoder() {
         (
             "b0",
             ScanFormat::Vst3,
-            "/nonexistent/summoner-lab-none.vst3".to_string(),
+            nowhere("summoner-lab-none.vst3"),
             "1",
             0,
         ),
@@ -1032,7 +1021,7 @@ fn the_cores_supervisor_records_an_oversized_scanned_as_an_engine_fault_not_a_st
             Ok(())
         }
     }
-    let home = repo().join("target.noindex/scan-mode-oversize-sup");
+    let home = home_of("oversize-sup");
     // Form B offered (the host application's request): 2,000 classes are an ordinary `ok`.
     let mut ok_sup = ScanSupervisor::new(ScanConfig::new(child_bin(), oversize_env(&home, 2000)));
     let scan = codec::Scan::new(ScanFormat::Vst3, plugin("vst3/summoner-lab-gain.vst3")).unwrap();
@@ -1064,12 +1053,16 @@ fn the_cores_supervisor_records_an_oversized_scanned_as_an_engine_fault_not_a_st
     // .ips.) Our own kill is `Killed`, which the record and the logs still spell `Signaled(9)`.
     assert_eq!(
         r.exit,
-        Some(runecraft_ipc::process::ChildExit::Killed),
+        Some(ChildExit::Killed),
         "the supervisor's own fault kill, during the child's wait for the host application's EOF"
     );
     assert_eq!(
         r.exit.map(|e| e.to_string()).as_deref(),
-        Some("Signaled(9)")
+        Some(if cfg!(windows) {
+            "Killed"
+        } else {
+            "Signaled(9)"
+        })
     );
     let c = sup.counters();
     assert_eq!(
@@ -1128,11 +1121,13 @@ fn the_probe_thread_runs_at_qos_utility() {
 
 /// How long a scan child may take to crash and close stderr: seconds in practice; past this the step is named and the
 /// child's process group killed.
+#[cfg(unix)]
 const SCAN_CRASH_BOUND: Duration = Duration::from_secs(60);
 
 /// Reads `r` to its end within `bound`. Past the bound the process group `pgid` (created by this test with
 /// `process_group(0)`, so the child's own) is killed and the error names `step` and the bound: a test that waits on a
 /// child's output fails loudly, it never hangs.
+#[cfg(unix)]
 fn read_to_end_within(
     mut r: impl std::io::Read + Send + 'static,
     bound: Duration,
@@ -1164,6 +1159,7 @@ fn read_to_end_within(
 /// The hang's regression (a scan that never crashes): with the bundle refused, the child answers and waits for the
 /// next message while the socket stays open, so its stderr never ends; the bounded read names the step within its
 /// bound and kills the child. Mutant: `--cfg mutant_scan_wait_unbounded` (the bound passes silently) turns it red.
+#[cfg(unix)]
 #[test]
 fn a_scan_child_that_never_ends_is_a_named_timeout_not_a_hang() {
     use std::io::Write;
