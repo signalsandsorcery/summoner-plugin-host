@@ -42,7 +42,7 @@
 // parameter is titled "MIDI Map 2" from then on (getParameterInfo), before the restart is raised.
 // The component state "EDIT=<id>:<v>[,<v>...]" (values in millionths; applied, the DSP core untouched): the controller
 // edits parameter <id> to each value in turn, beginEdit / performEdit / endEdit each, from setComponentState (a
-// plugin's own edit, as its editor would make one).
+// plugin's own edit, as its editor would make one). The NEEDSNOTE synth knows it too: its sound is not a report.
 // MOVES (SUMMONER_LAB_FIXTURE_MOVES): an effect that halves its input and changes its latency at a fixed place in the
 // song, as a plugin with look-ahead does when its mode is automated. The component state
 // "MOVE=<frame>:<frames>:<ms>:<how>" (decimal): each time the block that holds project frame <frame> is played, the latency
@@ -595,12 +595,14 @@ public:
         if (bytes.size() > 2 && std::memcmp(bytes.data(), "UI", 2) == 0)
             return kResultOk;  // the controller's (setComponentState); the DSP core keeps its state
 #endif
+#if defined(SUMMONER_LAB_FIXTURE_CTXMIDI) || defined(SUMMONER_LAB_FIXTURE_NEEDSNOTE)
+        if (bytes.size() > 5 && std::memcmp(bytes.data(), "EDIT=", 5) == 0)
+            return kResultOk;  // the controller's (setComponentState); the DSP core keeps its state
+#endif
 #if defined(SUMMONER_LAB_FIXTURE_CTXMIDI)
         if (bytes.size() == 5 && (std::memcmp(bytes.data(), "REMAP", 5) == 0 || std::memcmp(bytes.data(), "UNMAP", 5) == 0))
             return kResultOk;  // the controller's (setComponentState); the DSP core keeps its state
         if (bytes.size() > 8 && std::memcmp(bytes.data(), "RESTART=", 8) == 0)
-            return kResultOk;  // likewise
-        if (bytes.size() > 5 && std::memcmp(bytes.data(), "EDIT=", 5) == 0)
             return kResultOk;  // likewise
         if (bytes.size() > 4 && std::memcmp(bytes.data(), "OUT=", 4) == 0) {
             uint32_t m = 0;
@@ -888,19 +890,7 @@ public:
             return kResultOk;
         }
 #endif
-#if defined(SUMMONER_LAB_FIXTURE_CTXMIDI)
-        if (bytes.size() == 5 && std::memcmp(bytes.data(), "UNMAP", 5) == 0) {
-            unmapped_ = true;  // no controller mapped any more, so the host sends them as events
-            if (componentHandler)
-                componentHandler->restartComponent(kMidiCCAssignmentChanged);
-            return kResultOk;
-        }
-        if (bytes.size() == 5 && std::memcmp(bytes.data(), "REMAP", 5) == 0) {
-            remapped_ = true;
-            if (componentHandler)
-                componentHandler->restartComponent(kMidiCCAssignmentChanged);
-            return kResultOk;
-        }
+#if defined(SUMMONER_LAB_FIXTURE_CTXMIDI) || defined(SUMMONER_LAB_FIXTURE_NEEDSNOTE)
         if (bytes.size() > 5 && std::memcmp(bytes.data(), "EDIT=", 5) == 0) {
             size_t i = 5;
             uint32_t id = 0;
@@ -917,6 +907,20 @@ public:
                     componentHandler->endEdit(ParamID(id));
                 }
             }
+            return kResultOk;
+        }
+#endif
+#if defined(SUMMONER_LAB_FIXTURE_CTXMIDI)
+        if (bytes.size() == 5 && std::memcmp(bytes.data(), "UNMAP", 5) == 0) {
+            unmapped_ = true;  // no controller mapped any more, so the host sends them as events
+            if (componentHandler)
+                componentHandler->restartComponent(kMidiCCAssignmentChanged);
+            return kResultOk;
+        }
+        if (bytes.size() == 5 && std::memcmp(bytes.data(), "REMAP", 5) == 0) {
+            remapped_ = true;
+            if (componentHandler)
+                componentHandler->restartComponent(kMidiCCAssignmentChanged);
             return kResultOk;
         }
         if (bytes.size() > 8 && std::memcmp(bytes.data(), "RESTART=", 8) == 0) {

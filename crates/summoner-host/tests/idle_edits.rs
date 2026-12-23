@@ -10,7 +10,7 @@ use common::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use summoner::supervisor::{Command, Event};
-use summoner_rt::rt::ChainLink;
+use summoner_rt::rt::{ChainLink, MidiEvent};
 
 const B: usize = null_harness::B;
 
@@ -207,4 +207,72 @@ fn a_turn_in_one_chain_leaves_the_playing_one_alone() {
         assert_eq!(idle_blocks(rig, &counters, 2), u64::from(turned));
     }
     assert!(heard[0] == heard[1], "the playing chain's samples");
+}
+
+/// A note's tail sounds when the song stops, and the window is turned before Play: the tail goes on where it was, further
+/// by the silent block's 32 samples and by nothing else, and it ends. The turn is one to the value that stands, so every
+/// other sample is the one of a pause without a turn.
+#[test]
+fn a_tail_goes_on_after_a_turn_in_a_pause() {
+    if lab_plugins::absent("a_tail_goes_on_after_a_turn_in_a_pause") {
+        return;
+    }
+    const PAUSE: usize = 12; // the block the song stops at, in the middle of the tail
+    let mut heard = Vec::new();
+    for turned in [false, true] {
+        let (mut rig, counters) = rig(&format!("idle-edits-tail-{turned}"));
+        let synth = vst3_ref(
+            &lab_plugins::at("vst3/summoner-lab-needsnote.vst3"),
+            &lab_cid(2, 0x50, 0x40),
+            "Summoner Lab Needs Note (fails without a note)",
+        );
+        let link = load_xml(&mut rig, 1, &synth);
+        let mut eng = Drive::new(
+            noise(48_000),
+            vec![Bridged {
+                fx: false,
+                events: Arc::from(vec![
+                    MidiEvent::new(0, [0x90, 60, 100]),
+                    MidiEvent::new(4 * B as u64, [0x80, 60, 0]),
+                ]),
+                params: vec![1.0, 0.05],
+                ..Bridged::fx(&link)
+            }],
+            B,
+        );
+        let mut out = Vec::new();
+        for n in 0..PAUSE + 100 {
+            if n == PAUSE {
+                std::thread::sleep(Duration::from_millis(50));
+                if turned {
+                    rig.send(Command::SetState {
+                        key: 1,
+                        state: vst3_state(0, 1, b"EDIT=0:1000000"),
+                    });
+                    rig.wait(|e| matches!(e, Event::StateApplied { key: 1, .. }));
+                }
+                read(&mut rig, 1);
+            }
+            out.extend(eng.block());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        heard.push(out);
+        assert_eq!(idle_blocks(rig, &counters, 1), u64::from(turned));
+    }
+    let (plain, turned) = (&heard[0], &heard[1]);
+    // One block is on its way at the pause.
+    let seam = (PAUSE + 1) * B;
+    assert!(
+        plain[seam..seam + 100].iter().any(|x| x.abs() > 0.01),
+        "a tail"
+    );
+    assert!(plain[..seam] == turned[..seam], "before the pause");
+    assert!(
+        plain[seam + 32..] == turned[seam..turned.len() - 32],
+        "after it: only 32 samples further"
+    );
+    assert!(
+        turned[turned.len() - B..].iter().all(|x| *x == 0.0),
+        "it ends"
+    );
 }
