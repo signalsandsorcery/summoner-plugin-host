@@ -689,3 +689,92 @@ fn accepted_edits_are_set_again_after_a_crash_and_given_up_after_a_second_at_onc
     wait_for(&rx, &mut seen, ready);
     assert_eq!(values(&mut seen), first, "without them");
 }
+
+/// The (gain, release) of the slot's component state, as a save burst reads it.
+fn component_now(
+    bridge: &summoner::supervisor::Bridge,
+    rx: &std::sync::mpsc::Receiver<Event>,
+    seen: &mut Vec<Event>,
+    token: u64,
+) -> (Vec<u8>, (f32, f32)) {
+    bridge
+        .send(Command::save_burst(token, vec![(KEY, 0)]))
+        .unwrap();
+    let Event::Burst { mut fresh, .. } = wait_for(
+        rx,
+        seen,
+        |event| matches!(event, Event::Burst { token: got, .. } if *got == token),
+    ) else {
+        unreachable!()
+    };
+    let read = fresh.remove(0);
+    let Ok(summoner_proto::state_blob::Blob::Vst3 {
+        component: Some(bytes),
+        ..
+    }) = summoner_proto::state_blob::decode(&read.blob)
+    else {
+        panic!("no component state");
+    };
+    let at = |i: usize| f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let values = (at(16), at(20));
+    (bytes.to_vec(), values)
+}
+
+fn set_component(
+    bridge: &summoner::supervisor::Bridge,
+    rx: &std::sync::mpsc::Receiver<Event>,
+    seen: &mut Vec<Event>,
+    generation: u64,
+    component: &[u8],
+) {
+    bridge
+        .send(Command::SetState {
+            key: KEY,
+            state: vst3_state(0, generation, component),
+        })
+        .unwrap();
+    wait_for(
+        rx,
+        seen,
+        |event| matches!(event, Event::StateApplied { key: KEY, generation: got, .. } if *got == generation),
+    );
+}
+
+/// Values set while the song is stopped wait in the host for the next block. A state set after them (an undo) replaces them:
+/// the next blocks play the state, not the older values. A value set after the state is played.
+///
+/// Mutation `mutant_state_keeps_queued_values` (vst3): the blocks play (0.75, 0.25), the undone values.
+#[test]
+fn a_state_replaces_the_values_no_block_has_taken() {
+    if lab_plugins::absent("a_state_replaces_the_values_no_block_has_taken") {
+        return;
+    }
+    let (bridge, rx, link, mut seen) = receipt_rig(&[]);
+    let (earlier, values) = component_now(&bridge, &rx, &mut seen, 1);
+    assert_eq!(values, (1.0, 0.05), "no block has taken the three values");
+    set_component(&bridge, &rx, &mut seen, 1, &earlier);
+    run_blocks(&link, Vec::new(), 4);
+    assert_eq!(
+        component_now(&bridge, &rx, &mut seen, 2).1,
+        (1.0, 0.05),
+        "the state, not the values before it"
+    );
+    bridge
+        .send(Command::ParamSetCorrelated {
+            key: KEY,
+            slot: 0,
+            plugin_id: 0,
+            value: 0.5,
+            request_id: 4,
+        })
+        .unwrap();
+    wait_for(&rx, &mut seen, |event| {
+        matches!(event, Event::ParamSetCorrelated { request_id: 4, .. })
+    });
+    run_blocks(&link, Vec::new(), 4);
+    assert_eq!(
+        component_now(&bridge, &rx, &mut seen, 3).1,
+        (0.5, 0.05),
+        "a value set after the state"
+    );
+}

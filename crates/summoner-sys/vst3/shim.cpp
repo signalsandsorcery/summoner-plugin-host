@@ -130,6 +130,7 @@ public:
     Edit ring[kRing] = {};
     std::atomic<uint32_t> head{0};  // written by producers (under `push`)
     std::atomic<uint32_t> tail{0};  // written by the consumer
+    std::atomic<uint32_t> floor{0};  // edits before it are void: a component state replaced them (`replaced`)
     std::mutex push;
     std::atomic<uint64_t> edits{0};
     std::atomic<uint64_t> dropped{0};
@@ -154,13 +155,20 @@ public:
     }
     // The chain thread's pop: true and the oldest edit, or false when there is none. Never blocks.
     bool pop(Edit& out) {
-        const uint32_t t = tail.load(std::memory_order_relaxed);
+        uint32_t t = tail.load(std::memory_order_relaxed);
+        const uint32_t from = floor.load(std::memory_order_acquire);
+        if (int32_t(from - t) > 0) {
+            t = from;
+            tail.store(t, std::memory_order_release);
+        }
         if (t == head.load(std::memory_order_acquire))
             return false;
         out = ring[t % kRing];
         tail.store(t + 1, std::memory_order_release);
         return true;
     }
+    // A component state replaced everything edited before `at` (a `head`, read before the state was set).
+    void replaced(uint32_t at) { floor.store(at, std::memory_order_release); }
     tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
     tresult PLUGIN_API restartComponent(int32 flags) override {
         restart.fetch_or(flags, std::memory_order_acq_rel);
@@ -1016,8 +1024,12 @@ int summoner_vst3_state_set(summoner_vst3_plugin* p, int32_t which, const uint8_
     return guarded([&] {
         MemoryStream s(const_cast<uint8_t*>(data), TSize(len));
         if (which == 0) {
+            const uint32_t edited = p->handler.head.load(std::memory_order_acquire);
             if (p->component->setState(&s) != kResultOk)
                 return SUMMONER_VST3_REFUSED;
+            // An edit of the window that no block has taken yet is older than this state: the processor must not get it
+            // after it. One that the plugin makes from `setComponentState` below is newer, and stays.
+            p->handler.replaced(edited);
             if (p->controller) {
                 s.seek(0, IBStream::kIBSeekSet, nullptr);
                 p->controller->setComponentState(&s);

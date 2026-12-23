@@ -206,6 +206,7 @@ pub fn summoner_proc::Plugin::param_value(&self, _index: u32) -> f32 {provided}
 pub fn summoner_proc::Plugin::poll(&self) -> summoner_proc::Notice {provided}
 pub fn summoner_proc::Plugin::prepare(&self, rate: f64, max_frames: usize) -> alloc::boxed::Box<dyn summoner_proc::Dsp>
 pub fn summoner_proc::Plugin::prepare_mode(&self, rate: f64, max_frames: usize, offline: bool) -> alloc::boxed::Box<dyn summoner_proc::Dsp> {provided}
+pub fn summoner_proc::Plugin::restore_state_chunks(&self, first: core::option::Option<&[u8]>, second: core::option::Option<&[u8]>) -> summoner_proc::SetOutcome {provided}
 pub fn summoner_proc::Plugin::set_param(&self, index: u32, value: f32)
 pub fn summoner_proc::Plugin::set_state(&self, blob: &[u8]) -> core::result::Result<(), summoner_proc::Error>
 pub fn summoner_proc::Plugin::set_state_chunks(&self, first: core::option::Option<&[u8]>, second: core::option::Option<&[u8]>) -> summoner_proc::SetOutcome {provided}

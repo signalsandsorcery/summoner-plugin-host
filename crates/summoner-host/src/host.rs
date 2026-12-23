@@ -1097,9 +1097,13 @@ fn run_guards(sh: &Shared, ui: &mut Ui) {
         }
         let snapshot = std::mem::take(&mut g.snapshot);
         ui.guards.remove(&k);
-        let r = apply_state(p.as_ref(), codec::StateMode::V1, &snapshot, &mut || {
-            sh.status(OP_SET_STATE, k.0, k.1, &s.name)
-        });
+        let r = apply_state(
+            p.as_ref(),
+            codec::StateMode::V1,
+            &snapshot,
+            |p, a, b| p.restore_state_chunks(a, b),
+            &mut || sh.status(OP_SET_STATE, k.0, k.1, &s.name),
+        );
         if r.ran {
             s.child_gen.fetch_add(1, Ordering::SeqCst);
             sh.clear_status();
@@ -1886,13 +1890,17 @@ struct Receipt {
     empty: bool,
 }
 
+/// How the chunks reach the plugin: [`Plugin::set_state_chunks`] or [`Plugin::restore_state_chunks`].
+type SetChunks = fn(&dyn Plugin, Option<&[u8]>, Option<&[u8]>) -> SetOutcome;
+
 /// The state-set decision for one slot, apart from the wire: the frame check first (nothing reaches the plugin unless
-/// the mode is `sasp`, the blob is the state blob's one form and of the slot's format), then the chunks. `before` runs
-/// once, just before plugin code (the status record).
+/// the mode is `sasp`, the blob is the state blob's one form and of the slot's format), then the chunks, by `set`.
+/// `before` runs once, just before plugin code (the status record).
 fn apply_state(
     p: &dyn Plugin,
     mode: codec::StateMode,
     blob: &[u8],
+    set: SetChunks,
     before: &mut dyn FnMut(),
 ) -> Receipt {
     let mut r = Receipt::default();
@@ -1905,7 +1913,7 @@ fn apply_state(
         Ok(Wanted::Chunks(first, second)) => {
             before();
             r.ran = true;
-            match p.set_state_chunks(first, second) {
+            match set(p, first, second) {
                 SetOutcome::Applied => r.ok = true,
                 SetOutcome::Refused(_) => {} // ok false: nothing (more) reached the plugin
                 SetOutcome::FirstOnly(why) => {
@@ -1948,9 +1956,13 @@ fn set_state(sh: &Shared, m: codec::StateSet, blob: &[u8]) {
         && let Some(p) = &c.slots[i].plugin
     {
         let s = &c.slots[i];
-        r = apply_state(p.as_ref(), m.mode, blob, &mut || {
-            sh.status(OP_SET_STATE, m.chain_key, m.slot, &s.name)
-        });
+        r = apply_state(
+            p.as_ref(),
+            m.mode,
+            blob,
+            |p, a, b| p.set_state_chunks(a, b),
+            &mut || sh.status(OP_SET_STATE, m.chain_key, m.slot, &s.name),
+        );
         if r.empty {
             sh.empty_sets.fetch_add(1, Ordering::Relaxed);
         }
@@ -2505,7 +2517,13 @@ mod tests {
 
     fn apply(p: &Counting, mode: codec::StateMode, blob: &[u8]) -> Receipt {
         let mut before = 0;
-        let r = apply_state(p, mode, blob, &mut || before += 1);
+        let r = apply_state(
+            p,
+            mode,
+            blob,
+            |p, a, b| p.set_state_chunks(a, b),
+            &mut || before += 1,
+        );
         assert_eq!(
             before,
             u32::from(r.ran),

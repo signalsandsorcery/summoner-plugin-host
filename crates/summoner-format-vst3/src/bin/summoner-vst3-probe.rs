@@ -475,6 +475,25 @@ fn gain(bundle: &str, c: &mut Checks) {
             || format!("{set:?}"),
         );
     }
+    // A value that no block has taken yet: the slot's own state put back leaves it standing, a new state replaces it.
+    if let Ok(q) = summoner_format_vst3::load(&d, 2, 2)
+        && q.host_set(0, 0.25).is_ok()
+    {
+        let kept = q.restore_state_chunks(Some(&comp), None);
+        let (value, waits) = (q.param_value(0), q.host_set_pending());
+        c.check(
+            "a_restore_keeps_a_waiting_value",
+            value == 0.25 && waits,
+            || format!("{kept:?} {value} {waits}"),
+        );
+        let set = q.set_state_chunks(Some(&comp), None);
+        let (value, waits) = (q.param_value(0), q.host_set_pending());
+        c.check(
+            "a_state_replaces_a_waiting_value",
+            value != 0.25 && !waits,
+            || format!("{set:?} {value} {waits}"),
+        );
+    }
     drop(dsp);
 }
 

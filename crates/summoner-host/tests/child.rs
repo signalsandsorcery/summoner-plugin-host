@@ -1936,6 +1936,38 @@ fn a_plugin_that_nags_in_every_block_does_not_slow_a_render() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A knob turned in the plugin's window while the song is stopped waits in the host for the next block. A state set after it
+/// (an undo) replaces it: the processor never gets the older value. An edit that the plugin makes while it takes the
+/// state is newer and arrives. The fixture reports every value its processor is given (id + 1, offset, value).
+#[test]
+fn a_state_replaces_the_windows_edits_no_block_has_taken() {
+    let bundle = lab_plugins::dir().join("vst3/summoner-lab-ctxmidi.vst3");
+    let xml = vst3_ref(
+        &bundle,
+        &lab_cid(2, 0x50, 0x44),
+        "Summoner Lab Context MIDI",
+    );
+    let mut set = RenderSet::start_of(&xml, 97, 512, &[], vec![0.0; 4096].into(), &[]);
+    for (generation, state) in [(1, "EDIT=0:250000"), (2, "EDIT=1:500000")] {
+        set.set_state(generation, state.as_bytes());
+        wait_for(
+            &set.rx,
+            &mut Vec::new(),
+            |e| matches!(e, Event::StateApplied { generation: got, .. } if *got == generation),
+        );
+    }
+    let given: Vec<Vec<f32>> = (0..3)
+        .flat_map(|_| {
+            set.block()
+                .chunks(3)
+                .map(<[f32]>::to_vec)
+                .collect::<Vec<_>>()
+        })
+        .filter(|p| p[0] != 0.0)
+        .collect();
+    assert_eq!(given, [[2.0, 0.0, 0.5]], "only the second state's own edit");
+}
+
 /// An Audio Unit whose latency moves at a fixed block, the last one too (the hostile one's latency switch): the host does not
 /// take it out for that, so each render is written and holds the same frames, and those of a render without the change.
 #[cfg(target_os = "macos")]

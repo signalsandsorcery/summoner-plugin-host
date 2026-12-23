@@ -13,11 +13,15 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   promise of equal samples on every run for a plug-in that changes its latency while it plays.
 - `summoner_proc::Plugin::notice_waiting`: whether the plug-in raised something that the next `poll` will take. It has a
   default (no), so an existing format crate still builds.
+- `summoner_proc::Plugin::restore_state_chunks`: the slot's own earlier state put back, which leaves a value standing that
+  the host set before and no block has taken yet. Its default is `set_state_chunks`.
 - `summoner_rt::rt::ChainState::set_live_note`: one note beside the chain's event list, held until it is taken back,
   whether or not the clock runs. The event list owns its own keys: a key it holds is not struck twice.
 
 ### Fixed
 
+- VST3: a state set after a parameter value or an edit in the plug-in's window replaces them, also when no block has run in
+  between (a stopped song). Before, the next block gave the plug-in the older value after the state, so an undo was lost.
 - A render waits while a plug-in changes its latency, from the block in which the plug-in asked, and no longer plays on
   without it. So one song exports to the same bytes every time, and a change in a render's last blocks no longer refuses it.
   Only a flag that can move the latency holds a render (`kLatencyChanged`, `kReloadComponent`, `kIoChanged`): a plug-in

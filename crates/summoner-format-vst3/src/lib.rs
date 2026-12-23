@@ -32,7 +32,7 @@ mod midi;
 mod restart_watch;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use summoner_proc::{Block, Chunks, Dsp, Notice, ParamMeta, Plugin, SetOutcome, StateKind};
 use summoner_proto::layout::{
@@ -106,10 +106,16 @@ struct Param {
     valid: bool,
 }
 
+/// [`Pending::dirty`]: nothing for the processor; the song's value (the region path, the chain thread); the host's
+/// (`param.set`, the message thread).
+const CLEAN: u8 = 0;
+const FROM_SONG: u8 = 1;
+const FROM_HOST: u8 = 2;
+
 struct Pending {
     value: AtomicU64,
     /// For the processor's next block (chain thread).
-    dirty: AtomicBool,
+    dirty: AtomicU8,
     /// For the controller (`setParamNormalized`, message thread: [`Vst3Plugin::flush_controller`]): a value
     /// set off the message thread is cached until then.
     ctl_dirty: AtomicBool,
@@ -318,7 +324,7 @@ fn load_why(d: &desc::Description, ch_in: u32, ch_out: u32) -> Result<Vst3Plugin
         .iter()
         .map(|_| Pending {
             value: AtomicU64::new(0),
-            dirty: AtomicBool::new(false),
+            dirty: AtomicU8::new(CLEAN),
             ctl_dirty: AtomicBool::new(false),
             receipt: param_receipts::Parameter::default(),
         })
@@ -404,6 +410,21 @@ impl Vst3Plugin {
         inst.state(which)
     }
 
+    /// A value for the processor's next block and for the controller, `from` the song or the host.
+    fn queue(&self, index: u32, value: f32, from: u8) {
+        let i = index as usize;
+        match (self.0.params.get(i), self.0.pending.get(i)) {
+            (Some(Param { valid: true, .. }), Some(p)) => {
+                p.value.store(f64::from(value).to_bits(), Ordering::Relaxed);
+                p.dirty.store(from, Ordering::Release);
+                p.ctl_dirty.store(true, Ordering::Release);
+            }
+            _ => {
+                self.0.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
     fn set_host_parameter(
         &self,
         plugin_id: u32,
@@ -422,7 +443,7 @@ impl Vst3Plugin {
         };
         let sequence = {
             let inst = self.0.inst.lock().unwrap();
-            let queue = || self.set_param(index as u32, value);
+            let queue = || self.queue(index as u32, value, FROM_HOST);
             let sequence = if track_receipt {
                 self.0
                     .receipts
@@ -446,6 +467,16 @@ impl Vst3Plugin {
         // param_set's `an_explicit_state_after_delivered_edits_voids_their_receipt` fails.
         if which == 0 && !cfg!(mutant_set_chunk_keeps_receipts) {
             self.0.invalidate_param_receipts();
+        }
+        // The state replaces the host's values that no block has taken yet (a stopped song): the processor must not get
+        // them after it. The song's own values stay. `--cfg mutant_state_keeps_queued_values` (never in a normal build):
+        // param_set's `a_state_replaces_the_values_no_block_has_taken` fails.
+        if which == 0 && r.is_ok() && !cfg!(mutant_state_keeps_queued_values) {
+            for p in &self.0.pending {
+                let _ =
+                    p.dirty
+                        .compare_exchange(FROM_HOST, CLEAN, Ordering::AcqRel, Ordering::Relaxed);
+            }
         }
         self.0.latency.store(inst.latency(), Ordering::Relaxed);
         r
@@ -486,17 +517,7 @@ impl Plugin for Vst3Plugin {
     }
 
     fn set_param(&self, index: u32, value: f32) {
-        let i = index as usize;
-        match (self.0.params.get(i), self.0.pending.get(i)) {
-            (Some(Param { valid: true, .. }), Some(p)) => {
-                p.value.store(f64::from(value).to_bits(), Ordering::Relaxed);
-                p.dirty.store(true, Ordering::Release);
-                p.ctl_dirty.store(true, Ordering::Release);
-            }
-            _ => {
-                self.0.dropped.fetch_add(1, Ordering::Relaxed);
-            }
-        }
+        self.queue(index, value, FROM_SONG);
     }
 
     fn dropped_params(&self) -> u64 {
@@ -518,7 +539,7 @@ impl Plugin for Vst3Plugin {
         let (Some(p), Some(param)) = (self.0.pending.get(i), self.0.params.get(i)) else {
             return 0.0;
         };
-        if p.dirty.load(Ordering::Acquire) || p.ctl_dirty.load(Ordering::Acquire) {
+        if p.dirty.load(Ordering::Acquire) != CLEAN || p.ctl_dirty.load(Ordering::Acquire) {
             return (f64::from_bits(p.value.load(Ordering::Relaxed)) as f32).clamp(0.0, 1.0);
         }
         let Some(info) = &param.info else { return 0.0 };
@@ -546,7 +567,7 @@ impl Plugin for Vst3Plugin {
         self.0
             .pending
             .iter()
-            .any(|p| p.dirty.load(Ordering::Acquire))
+            .any(|p| p.dirty.load(Ordering::Acquire) != CLEAN)
     }
 
     fn set_state(&self, blob: &[u8]) -> Result<(), summoner_proc::Error> {
@@ -687,6 +708,23 @@ impl Plugin for Vst3Plugin {
             };
         }
         SetOutcome::Applied
+    }
+
+    fn restore_state_chunks(
+        &self,
+        component: Option<&[u8]>,
+        controller: Option<&[u8]>,
+    ) -> SetOutcome {
+        let waiting: Vec<(u32, f64)> = (0u32..)
+            .zip(&self.0.pending)
+            .filter(|(_, p)| p.dirty.load(Ordering::Acquire) == FROM_HOST)
+            .map(|(i, p)| (i, f64::from_bits(p.value.load(Ordering::Relaxed))))
+            .collect();
+        let r = self.set_state_chunks(component, controller);
+        for (i, value) in waiting {
+            self.queue(i, value as f32, FROM_HOST);
+        }
+        r
     }
 
     /// Each chunk present when its `getState` succeeded (the state blob's `present` bits).
@@ -841,7 +879,7 @@ impl Dsp for Vst3Dsp {
         self.accepted_points.clear();
         for (index, (p, param)) in inner.pending.iter().zip(&inner.params).enumerate() {
             if let Some(info) = param.info.as_ref().filter(|_| param.valid)
-                && p.dirty.swap(false, Ordering::Acquire)
+                && p.dirty.swap(CLEAN, Ordering::Acquire) != CLEAN
             {
                 let value = f64::from_bits(p.value.load(Ordering::Relaxed));
                 let admitted = self.points.push(Point {

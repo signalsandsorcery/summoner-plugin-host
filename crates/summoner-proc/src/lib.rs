@@ -318,6 +318,11 @@ pub trait Plugin: Send + Sync {
             None => SetOutcome::Applied,
         }
     }
+    /// The slot's own earlier state put back (the plugin reset itself when its window opened): as
+    /// [`Plugin::set_state_chunks`], but a value that the host set before and no block has taken yet still stands.
+    fn restore_state_chunks(&self, first: Option<&[u8]>, second: Option<&[u8]>) -> SetOutcome {
+        self.set_state_chunks(first, second)
+    }
     /// `state.get` / `editor.closed`, as chunks (`Err`: no state to answer). The default is one chunk.
     fn get_state_chunks(&self) -> Result<Chunks, Error> {
         Ok(Chunks {
