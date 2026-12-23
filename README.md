@@ -181,6 +181,12 @@ Failure behaviour is the feature, so it is spelled out:
 
 Respawn attempts are limited. When they run out, chains stay silent until your application asks for a restart.
 
+### What it costs
+
+On a 2017 desktop processor, 64 plugin chains in the host program answer within 12 % of a 128-frame block at 48 kHz, and one
+chain within 2 %. The exchange delays the sound by one block. [Measured figures, and how to measure
+yours](docs/benchmarks.md).
+
 ### Testing without real plugins
 
 The `summoner-testkit` crate contains a test double of the host program. It speaks the real protocol over trivial

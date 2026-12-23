@@ -6,6 +6,8 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Added
 
+- A benchmark, `cargo run --release -p summoner-host --example bench`: start, exchange, scaling, late blocks and offline
+  speed. [Figures](docs/benchmarks.md).
 - `summoner::offline`: one pass of a plug-in chain, not in realtime. `OfflinePass::prepare` starts a host program of its
   own and loads the chain with its states, `render_block` renders one block, and `finish` gives the sound out only when
   the host program confirmed the whole pass. An `OfflineCancel` cancels it from any thread. A pass holds at most
