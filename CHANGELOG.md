@@ -28,6 +28,9 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   without it. So one song exports to the same bytes every time, and a change in a render's last blocks no longer refuses it.
   Only a flag that can move the latency holds a render (`kLatencyChanged`, `kReloadComponent`, `kIoChanged`): a plug-in
   that tells of new values in every block costs an export nothing.
+- On Windows a plug-in that calls the C runtime's `abort` (an uncaught C++ exception ends there) leaves a crash log that
+  names it and what it was doing, as on macOS and Linux. It ended the host program with only an exit code. A plug-in with
+  a C runtime linked into it still does.
 - On Windows the host program answers a waiting render, and an unpark, within about a millisecond instead of the system's
   15.6 ms clock tick. A render with a plug-in that announces a latency change in every block took fifteen milliseconds more
   for each block.

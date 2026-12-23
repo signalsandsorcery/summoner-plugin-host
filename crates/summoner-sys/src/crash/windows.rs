@@ -15,7 +15,10 @@
 //!
 //! **Not caught:** `__fastfail` (Rust's `process::abort`, the C runtime's failure paths) ends the process without
 //! running any filter, with exit code `0xC0000409` (`STATUS_STACK_BUFFER_OVERRUN`). This program's own aborts write
-//! the record first ([`record_fatal`]); a plugin's `__fastfail` has no record, only that exit code.
+//! the record first ([`record_fatal`]); a plugin's `__fastfail` has no record, only that exit code. The C runtime's
+//! `abort` (an uncaught C++ exception ends there) raises SIGABRT before its fast fail, so it does have one:
+//! [`install`] handles that signal ([`on_abort`]). The handler is the shared runtime's (`ucrtbase.dll`); a plugin with
+//! a C runtime linked into it has a copy of its own, and its abort no record.
 //!
 //! **Panics** (the program builds with `panic = unwind`): [`arm`] installs a panic hook that only STORES the panic's
 //! location and message in a fixed buffer, then runs the hook installed before it (std's, which prints to stderr).
@@ -99,6 +102,12 @@ pub(super) fn record_fatal(reason: Fatal, message: &[u8]) {
         return; // the filter is writing a record: one at a time
     }
     write_record(reason.name(), reason.code(), message);
+}
+
+/// The C runtime's `abort` is under way (a plugin's, or a C++ exception nothing caught): the record, from the aborting
+/// thread, so its backtrace and the breadcrumb name the plugin. Returning lets the abort go on to its fast fail.
+extern "C" fn on_abort(_signal: libc::c_int) {
+    record_fatal(Fatal::Abort, b"the C runtime's abort");
 }
 
 pub(super) fn fatal_on_escape<R>(f: impl FnOnce() -> R) -> R {
@@ -472,6 +481,13 @@ pub(super) fn arm() {
     if let Some(prev) = prev {
         PREVIOUS.store(prev as *mut c_void, Ordering::Release);
     }
+    // The mutation check (never in a normal build): a plugin's abort left without a record.
+    // `a_c_runtime_abort_writes_a_record_and_still_ends_in_its_fast_fail` must fail.
+    if !cfg!(mutant_crash_c_abort_unrecorded) {
+        let handler: extern "C" fn(libc::c_int) = on_abort;
+        // SAFETY: a handler of the shape `signal` takes, alive as long as the program; no other thread of ours sets one.
+        unsafe { libc::signal(libc::SIGABRT, handler as libc::sighandler_t) };
+    }
 }
 
 /// The lab's quiet death: the process ends at once, with no record (the supervisor maps it to a death).
@@ -656,6 +672,30 @@ mod tests {
         let log = std::fs::read_to_string(dir.join(crash_log_name_any(&dir))).unwrap();
         assert_record(&log, "abort", 0);
         assert!(log.contains("message: lab death: abort"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The C runtime's own `abort`, as a plugin or an uncaught C++ exception calls it, writes the record with the op in
+    /// flight, and the process still ends in that abort's fast fail (0xC0000409).
+    /// `--cfg mutant_crash_c_abort_unrecorded` must fail this.
+    #[test]
+    fn a_c_runtime_abort_writes_a_record_and_still_ends_in_its_fast_fail() {
+        if let Some(dir) = std::env::var_os("SUMMONER_CRASH_CHILD") {
+            install(Path::new(&dir)).unwrap();
+            set_breadcrumb("setState", "aborts");
+            // SAFETY: ends the process; no precondition.
+            unsafe { libc::abort() };
+        }
+        let dir = scratch("c-abort");
+        let (_out, err, code) = child(
+            "crash::windows::tests::a_c_runtime_abort_writes_a_record_and_still_ends_in_its_fast_fail",
+            &dir,
+        );
+        assert_eq!(code as u32, 0xC000_0409, "the abort goes on: {err}");
+        let log = std::fs::read_to_string(dir.join(crash_log_name_any(&dir))).unwrap();
+        assert_record(&log, "abort", 0);
+        assert!(log.contains("message: the C runtime's abort"), "{log}");
+        assert!(log.contains("plugin-op: setState aborts"), "{log}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
