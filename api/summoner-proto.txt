@@ -772,6 +772,7 @@ pub const summoner_proto::codec::FF_ERROR: u16 = _
 pub const summoner_proto::codec::FF_EVENT: u16 = _
 pub const summoner_proto::codec::FF_FDS: u16 = _
 pub const summoner_proto::codec::FF_REPLY: u16 = _
+pub const summoner_proto::codec::HAND_TURNS_PROTOCOL: u32 = _
 pub const summoner_proto::codec::KINDS: &[(&str, u16)] = _
 pub const summoner_proto::codec::MAX_BLOB: usize = _
 pub const summoner_proto::codec::MAX_DESCRIPTION_LINE: usize = MAX_META
@@ -1039,6 +1040,10 @@ pub field summoner_proto::codec::GenEntry::chain_key: u64
 pub field summoner_proto::codec::GenEntry::child_gen: u64
 pub field summoner_proto::codec::GenEntry::editor_open: bool
 pub field summoner_proto::codec::GenEntry::slot: u32
+pub field summoner_proto::codec::GenEntry::turn_gen: u64
+pub field summoner_proto::codec::GenEntry::turn_held: bool
+pub field summoner_proto::codec::GenEntry::turns: u64
+pub field summoner_proto::codec::GenEntry::valued_turns: core::option::Option<u64>
 pub field summoner_proto::codec::Generations::slots: alloc::vec::Vec<summoner_proto::codec::GenEntry>
 pub field summoner_proto::codec::Header::blob_len: u32
 pub field summoner_proto::codec::Header::flags: u16
@@ -1051,6 +1056,7 @@ pub field summoner_proto::codec::Hello::param_edit_receipts: bool
 pub field summoner_proto::codec::HelloReply::child_id: alloc::string::String
 pub field summoner_proto::codec::HelloReply::finalize_render: bool
 pub field summoner_proto::codec::HelloReply::formats: alloc::vec::Vec<alloc::string::String>
+pub field summoner_proto::codec::HelloReply::hand_turns: bool
 pub field summoner_proto::codec::HelloReply::host: alloc::string::String
 pub field summoner_proto::codec::HelloReply::mach_slot0: bool
 pub field summoner_proto::codec::HelloReply::param_edit_receipts: bool
@@ -1299,6 +1305,7 @@ pub fn summoner_proto::codec::Header::is_event(&self) -> bool
 pub fn summoner_proto::codec::Header::is_reply(&self) -> bool
 pub fn summoner_proto::codec::Hello::new(child_id: alloc::string::String, fds: u32) -> summoner_proto::codec::Hello
 pub fn summoner_proto::codec::HelloReply::confirms_param_edit_receipts(&self, requested: bool) -> bool
+pub fn summoner_proto::codec::HelloReply::tells_hand_turns(&self) -> bool
 pub fn summoner_proto::codec::LatencyChanged::new(chain_key: u64, latency: u32) -> summoner_proto::codec::LatencyChanged
 pub fn summoner_proto::codec::Log::new(level: alloc::string::String, message: alloc::string::String) -> summoner_proto::codec::Log
 pub fn summoner_proto::codec::LogSet::check(&self) -> core::result::Result<(u64, core::option::Option<core::time::Duration>), &'static str>

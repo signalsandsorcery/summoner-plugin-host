@@ -15,6 +15,7 @@
 #[non_exhaustive] pub struct summoner::supervisor::ChainSpec
 #[non_exhaustive] pub struct summoner::supervisor::Config
 #[non_exhaustive] pub struct summoner::supervisor::Fresh
+#[non_exhaustive] pub struct summoner::supervisor::HandTurn
 #[non_exhaustive] pub struct summoner::supervisor::LevelState
 #[non_exhaustive] pub struct summoner::supervisor::Names
 #[non_exhaustive] pub struct summoner::supervisor::ReadySlot
@@ -34,6 +35,7 @@ impl core::clone::Clone for summoner::supervisor::DownReason
 impl core::clone::Clone for summoner::supervisor::Event
 impl core::clone::Clone for summoner::supervisor::FinalizeError
 impl core::clone::Clone for summoner::supervisor::Fresh
+impl core::clone::Clone for summoner::supervisor::HandTurn
 impl core::clone::Clone for summoner::supervisor::LevelState
 impl core::clone::Clone for summoner::supervisor::Names
 impl core::clone::Clone for summoner::supervisor::NoChildLog
@@ -49,6 +51,7 @@ impl core::clone::TrivialClone for summoner::supervisor::ChildLogSet
 impl core::clone::TrivialClone for summoner::supervisor::ChildState
 impl core::clone::TrivialClone for summoner::supervisor::DownReason
 impl core::clone::TrivialClone for summoner::supervisor::FinalizeError
+impl core::clone::TrivialClone for summoner::supervisor::HandTurn
 impl core::clone::TrivialClone for summoner::supervisor::LevelState
 impl core::clone::TrivialClone for summoner::supervisor::Names
 impl core::clone::TrivialClone for summoner::supervisor::NoChildLog
@@ -62,6 +65,7 @@ impl core::cmp::Eq for summoner::supervisor::ChildState
 impl core::cmp::Eq for summoner::supervisor::DownReason
 impl core::cmp::Eq for summoner::supervisor::FinalizeError
 impl core::cmp::Eq for summoner::supervisor::Fresh
+impl core::cmp::Eq for summoner::supervisor::HandTurn
 impl core::cmp::Eq for summoner::supervisor::LevelState
 impl core::cmp::Eq for summoner::supervisor::Names
 impl core::cmp::Eq for summoner::supervisor::ReadySlot
@@ -75,6 +79,7 @@ impl core::cmp::PartialEq for summoner::supervisor::ChildState
 impl core::cmp::PartialEq for summoner::supervisor::DownReason
 impl core::cmp::PartialEq for summoner::supervisor::FinalizeError
 impl core::cmp::PartialEq for summoner::supervisor::Fresh
+impl core::cmp::PartialEq for summoner::supervisor::HandTurn
 impl core::cmp::PartialEq for summoner::supervisor::LevelState
 impl core::cmp::PartialEq for summoner::supervisor::Names
 impl core::cmp::PartialEq for summoner::supervisor::ReadySlot
@@ -111,6 +116,7 @@ impl core::fmt::Debug for summoner::supervisor::DownReason
 impl core::fmt::Debug for summoner::supervisor::Event
 impl core::fmt::Debug for summoner::supervisor::FinalizeError
 impl core::fmt::Debug for summoner::supervisor::Fresh
+impl core::fmt::Debug for summoner::supervisor::HandTurn
 impl core::fmt::Debug for summoner::supervisor::LevelState
 impl core::fmt::Debug for summoner::supervisor::Names
 impl core::fmt::Debug for summoner::supervisor::NoChildLog
@@ -129,6 +135,7 @@ impl core::marker::Copy for summoner::supervisor::ChildLogSet
 impl core::marker::Copy for summoner::supervisor::ChildState
 impl core::marker::Copy for summoner::supervisor::DownReason
 impl core::marker::Copy for summoner::supervisor::FinalizeError
+impl core::marker::Copy for summoner::supervisor::HandTurn
 impl core::marker::Copy for summoner::supervisor::LevelState
 impl core::marker::Copy for summoner::supervisor::Names
 impl core::marker::Copy for summoner::supervisor::NoChildLog
@@ -157,6 +164,7 @@ impl core::marker::Send for summoner::supervisor::DownReason
 impl core::marker::Send for summoner::supervisor::Event
 impl core::marker::Send for summoner::supervisor::FinalizeError
 impl core::marker::Send for summoner::supervisor::Fresh
+impl core::marker::Send for summoner::supervisor::HandTurn
 impl core::marker::Send for summoner::supervisor::LevelState
 impl core::marker::Send for summoner::supervisor::Names
 impl core::marker::Send for summoner::supervisor::NoChildLog
@@ -188,6 +196,7 @@ impl core::marker::Sync for summoner::supervisor::DownReason
 impl core::marker::Sync for summoner::supervisor::Event
 impl core::marker::Sync for summoner::supervisor::FinalizeError
 impl core::marker::Sync for summoner::supervisor::Fresh
+impl core::marker::Sync for summoner::supervisor::HandTurn
 impl core::marker::Sync for summoner::supervisor::LevelState
 impl core::marker::Sync for summoner::supervisor::Names
 impl core::marker::Sync for summoner::supervisor::NoChildLog
@@ -390,6 +399,7 @@ pub field summoner::supervisor::Event::EditsDropped::edits: alloc::vec::Vec<(u32
 pub field summoner::supervisor::Event::EditsDropped::key: u64
 pub field summoner::supervisor::Event::EditsDropped::plugin: alloc::string::String
 pub field summoner::supervisor::Event::EditsDropped::slot: u32
+pub field summoner::supervisor::Event::HandTurns::slots: alloc::vec::Vec<summoner::supervisor::HandTurn>
 pub field summoner::supervisor::Event::HostRestarted::reason: summoner::supervisor::DownReason
 pub field summoner::supervisor::Event::HostRestarted::slots: alloc::vec::Vec<summoner::supervisor::RestartedSlot>
 pub field summoner::supervisor::Event::LatencyChanged::key: u64
@@ -477,6 +487,12 @@ pub field summoner::supervisor::Fresh::editor_moved: bool
 pub field summoner::supervisor::Fresh::key: u64
 pub field summoner::supervisor::Fresh::sha256_hex: alloc::string::String
 pub field summoner::supervisor::Fresh::slot: u32
+pub field summoner::supervisor::HandTurn::child_gen: u64
+pub field summoner::supervisor::HandTurn::ended: u64
+pub field summoner::supervisor::HandTurn::held: bool
+pub field summoner::supervisor::HandTurn::key: u64
+pub field summoner::supervisor::HandTurn::slot: u32
+pub field summoner::supervisor::HandTurn::valued: bool
 pub field summoner::supervisor::LevelState::expires_in_ms: core::option::Option<u64>
 pub field summoner::supervisor::LevelState::generation: u64
 pub field summoner::supervisor::LevelState::launch: u64
@@ -535,6 +551,7 @@ pub fn summoner::supervisor::ControlCounters::chains_quarantined(&self) -> u32
 pub fn summoner::supervisor::ControlCounters::child_corr_echoed(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::child_corr_ignored(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::child_deaths(&self) -> u64
+pub fn summoner::supervisor::ControlCounters::child_hand_turns(&self) -> bool
 pub fn summoner::supervisor::ControlCounters::child_incompatible(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::child_page_unwired_bytes(&self) -> u64
 pub fn summoner::supervisor::ControlCounters::child_page_wired_bytes(&self) -> u64
@@ -686,6 +703,7 @@ pub variant summoner::supervisor::Event::EditorUnavailable {}
 pub variant summoner::supervisor::Event::EditorWindow {}
 pub variant summoner::supervisor::Event::EditsDropped {}
 pub variant summoner::supervisor::Event::Exhausted
+pub variant summoner::supervisor::Event::HandTurns {}
 pub variant summoner::supervisor::Event::HostRestarted {}
 pub variant summoner::supervisor::Event::LatencyChanged {}
 pub variant summoner::supervisor::Event::Moved {}
