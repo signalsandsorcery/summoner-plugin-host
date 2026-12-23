@@ -117,7 +117,7 @@ pub enum LoadResolution {
     Unavailable {
         /// Human-readable reason.
         reason: String,
-        /// Suggested portable replacement if registered.
+        /// Suggested portable replacement, if one is registered that runs in the browser.
         fallback_id: Option<String>,
     },
 }
@@ -191,6 +191,13 @@ impl WebPluginHost {
         Ok(())
     }
 
+    /// Whether `id` is registered and runs without a Companion Bridge.
+    fn is_portable(&self, id: &str) -> bool {
+        self.plugins
+            .get(id)
+            .is_some_and(|p| !matches!(p, WebPluginSource::CompanionNative { .. }))
+    }
+
     /// Resolves how `id` should be instantiated in the current browser session.
     pub fn resolve_load(&self, id: &str) -> Result<LoadResolution, WebHostError> {
         let src = self
@@ -221,7 +228,7 @@ impl WebPluginHost {
                         reason: format!(
                             "native plugin '{native_id}' requires desktop Companion Bridge"
                         ),
-                        fallback_id: fallback_id.clone(),
+                        fallback_id: fallback_id.clone().filter(|id| self.is_portable(id)),
                     }
                 }
             }
@@ -350,5 +357,82 @@ mod tests {
         .unwrap();
         assert_eq!(out_l, [0.5; 4]);
         assert_eq!(out_r, [-0.25; 4]);
+    }
+
+    fn native(fallback: Option<&str>) -> WebPluginSource {
+        WebPluginSource::CompanionNative {
+            native_id: "vst3:one".into(),
+            fallback_id: fallback.map(Into::into),
+        }
+    }
+
+    fn suggestion(host: &WebPluginHost, id: &str) -> Option<String> {
+        match host.resolve_load(id) {
+            Ok(LoadResolution::Unavailable {
+                reason,
+                fallback_id,
+            }) => {
+                assert!(reason.contains("vst3:one") && reason.contains("Companion Bridge"));
+                fallback_id
+            }
+            other => panic!("not unavailable: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn only_a_replacement_that_can_load_here_is_suggested() {
+        let mut host = WebPluginHost::new(false);
+        host.register("one", native(Some("other")));
+        assert_eq!(suggestion(&host, "one"), None, "nobody registered it");
+        host.register("other", native(None));
+        assert_eq!(
+            suggestion(&host, "one"),
+            None,
+            "it needs the bridge as well"
+        );
+        host.register(
+            "other",
+            WebPluginSource::FamiliarWasm {
+                module_uri: "/wasm/other.wasm".into(),
+            },
+        );
+        assert_eq!(suggestion(&host, "one").as_deref(), Some("other"));
+        assert!(host.resolve_load("other").is_ok());
+        assert_eq!(
+            WebPluginHost::new(true).resolve_load("one"),
+            Err(WebHostError::UnknownPlugin("one".into()))
+        );
+    }
+
+    #[test]
+    fn a_descriptor_that_is_not_one_is_refused_and_registers_nothing() {
+        let mut host = WebPluginHost::default();
+        for bad in [
+            "",
+            "not json",
+            "[]",
+            r#"{"vendor":"v","version":"1"}"#,
+            r#"{"name":"  ","vendor":"v","version":"1"}"#,
+            r#"{"name":"n","vendor":"v","version":"1","isInstrument":"yes"}"#,
+        ] {
+            let refused = host.register_wam2_json("x", "/x/", bad);
+            assert!(
+                matches!(refused, Err(WebHostError::InvalidDescriptor(ref m)) if !m.is_empty()),
+                "{bad}: {refused:?}"
+            );
+            assert!(host.resolve_load("x").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_short_descriptor_is_an_effect_with_output_and_an_unknown_field_is_ignored() {
+        let d: Wam2Descriptor =
+            serde_json::from_str(r#"{"name":"n","vendor":"v","version":"1","hasMidiOutput":true}"#)
+                .expect("a descriptor");
+        assert_eq!(d.plugin_kind(), WebPluginKind::Effect);
+        assert!(d.has_audio_output && !d.has_audio_input && !d.has_midi_input);
+        let again = serde_json::to_string(&d).expect("written");
+        assert!(again.contains("\"hasAudioOutput\":true"), "{again}");
+        assert_eq!(serde_json::from_str::<Wam2Descriptor>(&again).ok(), Some(d));
     }
 }
