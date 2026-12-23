@@ -6,6 +6,10 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Added
 
+- `summoner_web::WebPluginSource::WebInstrument` and `LoadResolution::InBrowserInstrument`: an instrument built against
+  Familiar's web instrument ABI (such as the Surge XT WebAssembly port), loaded by the browser at runtime from its own
+  `.wasm` and registration module, with an optional preset manifest. It counts as a portable fallback for a native
+  plug-in. `WebPluginHost::source` returns what an id was registered with.
 - A benchmark, `cargo run --release -p summoner-host --example bench`: start, exchange, scaling, late blocks and offline
   speed. [Figures](docs/benchmarks.md).
 - `summoner::offline`: one pass of a plug-in chain, not in realtime. `OfflinePass::prepare` starts a host program of its

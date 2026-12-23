@@ -5,6 +5,8 @@
 //! 2. **`Wam2`:** Open-standard Web Audio Modules 2.0 (`descriptor.json` + ESM `WamNode`/`WamProcessor`).
 //! 3. **`CompanionBridge`:** Optional authenticated `localhost` link to a native `grimoire-daemon` / `summoner-host`
 //!    for rendering local VST3/AU plugins when Web Studio runs on a desktop OS, with graceful fallback when absent.
+//! 4. **`WebInstrument`:** Instruments built against Familiar's web instrument ABI (for example the Surge XT port),
+//!    each its own runtime-loaded Emscripten module, so its licence never reaches the host's code.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 #![deny(clippy::print_stderr, clippy::print_stdout)]
@@ -90,6 +92,22 @@ pub enum WebPluginSource {
         /// Optional portable fallback ID (`FamiliarWasm` or `Wam2`) when no bridge is connected.
         fallback_id: Option<String>,
     },
+    /// Instrument built against Familiar's web instrument ABI (`WEB_INSTRUMENT_ABI_V1`): an Emscripten module in its
+    /// own WebAssembly instance, loaded at runtime and found by `instrument_id` in `globalThis.webInstruments`.
+    ///
+    /// The host fetches `module_url` and imports `register_url` itself; nothing of the instrument is linked into the
+    /// host. Presets are files the instrument loads (see `preset_manifest_url`).
+    WebInstrument {
+        /// Registry id the registration module adds to `globalThis.webInstruments` (e.g. `"surge-xt"`).
+        instrument_id: String,
+        /// URL of the instrument's `.wasm`.
+        module_url: String,
+        /// URL of the ES module that registers the instrument (and imports its Emscripten glue).
+        register_url: String,
+        /// URL of the instrument's preset manifest, if it has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preset_manifest_url: Option<String>,
+    },
 }
 
 /// Result of resolving a plugin load on Web Studio.
@@ -112,6 +130,18 @@ pub enum LoadResolution {
     ViaCompanionBridge {
         /// Native plugin ID on the desktop host.
         native_id: String,
+    },
+    /// Instantiate a web instrument (`WEB_INSTRUMENT_ABI_V1`) in the browser: compile `module_url`, import
+    /// `register_url` where the instrument runs (a Worker or the `AudioWorklet`) and create `instrument_id`.
+    InBrowserInstrument {
+        /// Registry id in `globalThis.webInstruments`.
+        instrument_id: String,
+        /// URL of the instrument's `.wasm`.
+        module_url: String,
+        /// URL of its registration module.
+        register_url: String,
+        /// URL of its preset manifest, if it has one.
+        preset_manifest_url: Option<String>,
     },
     /// Unavailable on this browser session (returns an actionable unsupported error; the graph continues).
     Unavailable {
@@ -232,13 +262,84 @@ impl WebPluginHost {
                     }
                 }
             }
+            WebPluginSource::WebInstrument {
+                instrument_id,
+                module_url,
+                register_url,
+                preset_manifest_url,
+            } => LoadResolution::InBrowserInstrument {
+                instrument_id: instrument_id.clone(),
+                module_url: module_url.clone(),
+                register_url: register_url.clone(),
+                preset_manifest_url: preset_manifest_url.clone(),
+            },
         })
+    }
+
+    /// The registered source of `id`, if any.
+    pub fn source(&self, id: &str) -> Option<&WebPluginSource> {
+        self.plugins.get(id)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn surge() -> WebPluginSource {
+        WebPluginSource::WebInstrument {
+            instrument_id: "surge-xt".into(),
+            module_url: "/plugins/surge_headless.wasm".into(),
+            register_url: "/plugins/surge_headless.worklet.mjs".into(),
+            preset_manifest_url: Some("/patches/preset-manifest.json".into()),
+        }
+    }
+
+    #[test]
+    fn a_web_instrument_loads_in_the_browser_and_is_a_portable_fallback() {
+        let mut host = WebPluginHost::new(false);
+        host.register("surge-xt-wasm", surge());
+        host.register(
+            "vst3:surge-xt",
+            WebPluginSource::CompanionNative {
+                native_id: "vst3:surge-xt".into(),
+                fallback_id: Some("surge-xt-wasm".into()),
+            },
+        );
+        assert_eq!(
+            host.resolve_load("surge-xt-wasm").unwrap(),
+            LoadResolution::InBrowserInstrument {
+                instrument_id: "surge-xt".into(),
+                module_url: "/plugins/surge_headless.wasm".into(),
+                register_url: "/plugins/surge_headless.worklet.mjs".into(),
+                preset_manifest_url: Some("/patches/preset-manifest.json".into()),
+            }
+        );
+        assert!(matches!(
+            host.resolve_load("vst3:surge-xt").unwrap(),
+            LoadResolution::Unavailable { fallback_id: Some(ref f), .. } if f == "surge-xt-wasm"
+        ));
+        assert_eq!(host.source("surge-xt-wasm"), Some(&surge()));
+
+        let json = serde_json::to_string(&surge()).unwrap();
+        assert!(json.contains("\"mode\":\"webInstrument\""), "{json}");
+        assert!(json.contains("\"register_url\""), "{json}");
+        assert_eq!(
+            serde_json::from_str::<WebPluginSource>(&json).unwrap(),
+            surge()
+        );
+        let bare: WebPluginSource = serde_json::from_str(
+            r#"{"mode":"webInstrument","instrument_id":"x","module_url":"/x.wasm","register_url":"/x.mjs"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            bare,
+            WebPluginSource::WebInstrument {
+                preset_manifest_url: None,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn resolves_wam2_familiar_and_companion_fallback() {
