@@ -41,6 +41,8 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Fixed
 
+- `summoner_sys_ui::appkit::prohibit_activation` no longer fails in a process whose policy is Prohibited already, as in
+  every process without a bundle: the policy read back decides. The `windows` feature compiles again.
 - VST3: a knob turned in a plug-in's window while the song plays nothing is in the state read after it, so a save keeps it.
   No block came to take the edit to the plug-in, so the state still held the old value. The host program now gives the
   plug-in one silent block of its own (32 samples, its output thrown away) before it reads such a state: only when an edit
