@@ -1475,8 +1475,14 @@ pub(crate) fn for_each_event_ranged(
     }
 }
 
-/// The ring: after the group's last level has run, `hub[g].store(block, Release)` and one
+/// The ring: after the group's last level has run, a new value in `hub[g]` (Release) and one
 /// `os_sync_wake_by_address_all`. `ENOENT` is normal; other errors are counted.
+///
+/// The value is the hub's own plus one, never the block's position: a group can be rung more than once in a block (the
+/// monitor chain runs last, and may share a group with chains rung before it). A chain thread the first ring woke too
+/// early waits on the value it read, so a second ring of that same value would leave it asleep until the next block.
+/// Chain threads only compare the word. Mutation `mutant_ring_same_value` (every ring of a block the same value) loses
+/// that wakeup; tests/ring_value.rs fails.
 #[inline]
 pub fn ring_group(page: &ChildPage, group: usize, block: u64, counters: &AudioCounters) {
     let hub = page.hub_waker(group);
@@ -1485,7 +1491,13 @@ pub fn ring_group(page: &ChildPage, group: usize, block: u64, counters: &AudioCo
     // contract.
     page.word64(P_HUB[group.min(RING_GROUPS - 1)] + P_RING_STAMP)
         .store(t0, Ordering::Relaxed);
-    if hub.ring(block).is_err() {
+    // The callback is the hub's only writer, so its own read is exact.
+    let value = if cfg!(mutant_ring_same_value) {
+        block
+    } else {
+        page.hub(group).load(Ordering::Relaxed).wrapping_add(1)
+    };
+    if hub.ring(value).is_err() {
         bump(&counters.doorbell_errors, 1);
     }
     let dt = crate::sync::host_ticks().wrapping_sub(t0);

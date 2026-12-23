@@ -70,7 +70,8 @@
 //! wedge ping), `--lie-quarantined` (a hostile child: a quarantined slot reports latency 999 and paramCount 77, which
 //! the host application must not believe), `--hang-at-hello` (a child wedged at start: it never answers `hello`; the
 //! spawn-lock test), `--tc-us <period>` (chain threads under the time-constraint policy), `--stats <path>` (write every
-//! chain thread's wake-to-run, `key hub ns` per line, against its group's ring stamp, at shutdown), `--turns <path>`
+//! chain thread's wake-to-run, `key hub ns` per line, against its group's ring stamp, at shutdown; `hub` is a count of
+//! the group's rings, not a block), `--turns <path>`
 //! (a test-only record of the main-loop turns, one `begin` and one `end` line per turn with a take to make: see
 //! `TurnLog`), and two mutations of the handover: `--mutant-hard-switch` (no fade: a hard
 //! switch into and out of the bypass) and `--mutant-no-delay-line` (the bypass signal is the slot's input undelayed).

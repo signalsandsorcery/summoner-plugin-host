@@ -754,7 +754,7 @@ pub const CHILD_PAGE_FIELDS: &[Field] = &[
         P_HUB[0],
         U64,
         1,
-        "ring group 0 hub word (host; Release)",
+        "ring group 0 hub word (host; Release): a count of the group's rings, new at every ring; only compared",
     ),
     f(
         "ring_stamp0",
