@@ -47,6 +47,12 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   No block came to take the edit to the plug-in, so the state still held the old value. The host program now gives the
   plug-in one silent block of its own (32 samples, its output thrown away) before it reads such a state: only when an edit
   waits, and never between the blocks of a chain that plays.
+- VST3: a parameter value the application sets while the song plays nothing is in the state read after it, in the same way:
+  one silent block for all the values that wait. The state read names the edits it holds (`applied_param_edit_seq`), and is
+  told at the slot's newest generation, so an application does not read the same state twice. What a plug-in runs on its own
+  (a free-running LFO, a tail) is 32 samples further on after it, as if the pause had been that much longer: checked with a
+  synthesizer and an effect, whose sound after it is sample for sample that of such a pause. A sound that takes random
+  values differs on every run anyway, so nothing exact is shown for one.
 - VST3: a state set after a parameter value or an edit in the plug-in's window replaces them, also when no block has run in
   between (a stopped song). Before, the next block gave the plug-in the older value after the state, so an undo was lost.
 - A render waits while a plug-in changes its latency, from the block in which the plug-in asked, and no longer plays on

@@ -1,4 +1,4 @@
-//! A knob turned in a plugin's window while the song plays nothing: no block comes that would take it to the plugin's
+//! A knob turned in a plugin's window, or a value the application set, while the song plays nothing: no block comes that would take it to the plugin's
 //! processor, and the state read for a save must hold it all the same. The lab instrument's own edits stand for the
 //! window's (`EDIT=<id>:<millionths>`, performEdit from its controller).
 #![forbid(unsafe_code)]
@@ -137,6 +137,84 @@ fn a_turn_in_a_silent_song_is_in_the_state_read_right_after_it() {
     }
 }
 
+fn synth_xml() -> String {
+    vst3_ref(
+        &lab_plugins::at("vst3/summoner-lab-synth.vst3"),
+        &lab_cid(2, 0x50, 0),
+        "Summoner Lab Synth",
+    )
+}
+
+/// The synth's gain (parameter 0) set by the application.
+fn set(rig: &mut Rig, key: u64, value: f32) {
+    static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let request_id = ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    rig.send(Command::ParamSetCorrelated {
+        key,
+        slot: 0,
+        plugin_id: 0,
+        value,
+        request_id,
+    });
+    rig.wait(|e| matches!(e, Event::ParamSetCorrelated { request_id: r, ok: true, .. } if *r == request_id));
+}
+
+/// The slot's generation as a state read tells it.
+fn generation(rig: &mut Rig, key: u64) -> u64 {
+    rig.send(Command::GetState { key, slot: 0 });
+    match rig.wait(|e| matches!(e, Event::StateRead { key: k, .. } if *k == key)) {
+        Event::StateRead { child_gen, .. } => child_gen,
+        _ => unreachable!(),
+    }
+}
+
+/// A hundred values the application sets on a plugin that plays nothing are in the state read after them, with one silent
+/// block for all, and the state is not told as moved again once it was read. Mutations: `mutant_set_values_wait`,
+/// `mutant_taken_told_late`.
+#[test]
+fn values_set_in_a_silent_song_are_in_the_state_read_right_after_them() {
+    if lab_plugins::absent("values_set_in_a_silent_song_are_in_the_state_read_right_after_them") {
+        return;
+    }
+    let want = {
+        let (mut rig, _) = rig("set-values-measure");
+        let link = load_xml(&mut rig, 1, &synth_xml());
+        let before = read(&mut rig, 1);
+        set(&mut rig, 1, 0.25);
+        let mut eng = Drive::new(noise(4_800), vec![instrument(&link)], B);
+        for _ in 0..8 {
+            eng.block();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let after = read(&mut rig, 1);
+        assert_ne!(before, after, "the value is in the state");
+        after
+    };
+    for park in [false, true] {
+        let (mut rig, counters) = rig(&format!("set-values-parked-{park}"));
+        let link = load_xml(&mut rig, 1, &synth_xml());
+        if park {
+            rig.send(Command::Park { key: 1 });
+            rig.wait(|e| matches!(e, Event::Parked { key: 1 }));
+        }
+        for n in 0..100 {
+            set(&mut rig, 1, 1.0 - 0.0075 * (n + 1) as f32);
+        }
+        set(&mut rig, 1, 0.25);
+        let asked = Instant::now();
+        let told = generation(&mut rig, 1);
+        println!("parked {park}: the read took {:?}", asked.elapsed());
+        assert_eq!(read(&mut rig, 1), want, "parked {park}");
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(generation(&mut rig, 1), told, "nothing moved after it");
+        assert_eq!(
+            link.region.ack().load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        assert_eq!(idle_blocks(rig, &counters, 1), 1, "parked {park}");
+    }
+}
+
 /// While blocks flow the next one takes the turn, and no silent block is ever put between two of them.
 #[test]
 fn a_playing_chain_takes_a_turn_with_its_own_blocks() {
@@ -209,7 +287,7 @@ fn a_turn_in_one_chain_leaves_the_playing_one_alone() {
     assert!(heard[0] == heard[1], "the playing chain's samples");
 }
 
-/// A note's tail sounds when the song stops, and the window is turned before Play: the tail goes on where it was, further
+/// A note's tail sounds when the song stops, and the window is turned, or a value set, before Play: the tail goes on where it was, further
 /// by the silent block's 32 samples and by nothing else, and it ends. The turn is one to the value that stands, so every
 /// other sample is the one of a pause without a turn.
 #[test]
@@ -219,8 +297,9 @@ fn a_tail_goes_on_after_a_turn_in_a_pause() {
     }
     const PAUSE: usize = 12; // the block the song stops at, in the middle of the tail
     let mut heard = Vec::new();
-    for turned in [false, true] {
-        let (mut rig, counters) = rig(&format!("idle-edits-tail-{turned}"));
+    for how in ["none", "window", "set"] {
+        let turned = how != "none";
+        let (mut rig, counters) = rig(&format!("idle-edits-tail-{how}"));
         let synth = vst3_ref(
             &lab_plugins::at("vst3/summoner-lab-needsnote.vst3"),
             &lab_cid(2, 0x50, 0x40),
@@ -244,7 +323,10 @@ fn a_tail_goes_on_after_a_turn_in_a_pause() {
         for n in 0..PAUSE + 100 {
             if n == PAUSE {
                 std::thread::sleep(Duration::from_millis(50));
-                if turned {
+                if how == "set" {
+                    set(&mut rig, 1, 1.0);
+                }
+                if how == "window" {
                     rig.send(Command::SetState {
                         key: 1,
                         state: vst3_state(0, 1, b"EDIT=0:1000000"),
@@ -259,22 +341,24 @@ fn a_tail_goes_on_after_a_turn_in_a_pause() {
         heard.push(out);
         assert_eq!(idle_blocks(rig, &counters, 1), u64::from(turned));
     }
-    let (plain, turned) = (&heard[0], &heard[1]);
-    // One block is on its way at the pause.
-    let seam = (PAUSE + 1) * B;
-    assert!(
-        plain[seam..seam + 100].iter().any(|x| x.abs() > 0.01),
-        "a tail"
-    );
-    assert!(plain[..seam] == turned[..seam], "before the pause");
-    assert!(
-        plain[seam + 32..] == turned[seam..turned.len() - 32],
-        "after it: only 32 samples further"
-    );
-    assert!(
-        turned[turned.len() - B..].iter().all(|x| *x == 0.0),
-        "it ends"
-    );
+    for turned in &heard[1..] {
+        let plain = &heard[0];
+        // One block is on its way at the pause.
+        let seam = (PAUSE + 1) * B;
+        assert!(
+            plain[seam..seam + 100].iter().any(|x| x.abs() > 0.01),
+            "a tail"
+        );
+        assert!(plain[..seam] == turned[..seam], "before the pause");
+        assert!(
+            plain[seam + 32..] == turned[seam..turned.len() - 32],
+            "after it: only 32 samples further"
+        );
+        assert!(
+            turned[turned.len() - B..].iter().all(|x| *x == 0.0),
+            "it ends"
+        );
+    }
 }
 
 /// A chain that is not parked but had no block for a while is not waited for: the read takes no longer than the silent

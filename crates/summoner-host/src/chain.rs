@@ -102,6 +102,19 @@ pub struct SlotEntry {
     pub param_writes: AtomicU64,
 }
 
+impl SlotEntry {
+    /// Something the state should hold waits for the plugin's next block: an edit of its own window, or a value the
+    /// application set. Any thread. Mutation `mutant_set_values_wait`: the values are not looked at.
+    fn waits_for_a_block(&self) -> bool {
+        self.plugin.as_ref().is_some_and(|p| {
+            p.edits_waiting()
+                || self.host_set_waiting.load(Ordering::SeqCst)
+                    && p.host_set_pending()
+                    && !cfg!(mutant_set_values_wait)
+        })
+    }
+}
+
 /// One slot's enabled fader, chain-thread only: `xf` is the bypass signal's share of the output, 0 (the plugin alone)
 /// to `handover::FADE` (the bypass signal alone), the same envelope and raised cosine as the re-activation handover.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -558,15 +571,12 @@ impl Chain {
         last.0 == self.region.seq().load(Ordering::Acquire) && last.1.elapsed() >= span
     }
 
-    /// Before slot `i`'s state is read (message thread): the edits of its window that no block has taken are in the plugin,
-    /// so the state holds them also in a song that plays nothing. A chain that plays takes them with its next block, and
+    /// Before slot `i`'s state is read (message thread): the edits of its window and the values the application set that no
+    /// block has taken are in the plugin, so the state holds them also in a song that plays nothing. A chain that plays takes them with its next block, and
     /// is given two blocks' time to; a parked one, and one that had no block for that long, is asked for a silent block
     /// ([`take_idle_edits`]). Mutation `mutant_idle_edits_wait`: nothing is asked.
     pub fn settle_edits(&self, i: usize) {
-        let waits = || {
-            let p = self.slots.get(i).and_then(|s| s.plugin.as_ref());
-            p.is_some_and(|p| p.edits_waiting())
-        };
+        let waits = || self.slots.get(i).is_some_and(SlotEntry::waits_for_a_block);
         if self.render || !waits() || cfg!(mutant_idle_edits_wait) {
             return;
         }
@@ -998,12 +1008,12 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
 /// plugin's own movement or tail.
 const IDLE_FRAMES: usize = 32;
 
-/// The edits of the plugins' own windows that wait for a block, taken in one short silent block of the host's own, whose
+/// The edits of the plugins' own windows, and the values the application set, that wait for a block, taken in one short silent block of the host's own, whose
 /// output nobody hears: only for a slot that has such edits, and only between the application's blocks (the message
 /// thread asks for it, [`Chain::settle_edits`]). Nothing of it goes to the application: no ack, no meter, no late count.
 /// `last`: the last block's number, whose tempo and place the plugin is told again, stopped.
 fn take_idle_edits(c: &Chain, s: &mut Scratch, last: u64) {
-    let waits = |e: &SlotEntry| e.plugin.as_ref().is_some_and(|p| p.edits_waiting());
+    let waits = SlotEntry::waits_for_a_block;
     if c.render || !c.slots.iter().any(waits) {
         return;
     }

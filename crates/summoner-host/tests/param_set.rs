@@ -261,11 +261,14 @@ fn a_vst3_set_moves_the_generation_again_once_the_processor_took_it() {
     }
     let mut rig = Rig::start("param-set-gen");
     let link = load(&mut rig, &vst3_params_xml());
-    // The baseline generation, then the set's first move.
-    let _ = moved_gen(&mut rig);
+    // The first set, and the generation its state is read at: that read gave the value to the processor.
     assert!(set(&mut rig, 0, 4000, 0.6).0);
     let first = moved_gen(&mut rig);
     assert!(first > 0, "the set moved the slot at once");
+    std::thread::sleep(Duration::from_millis(300));
+    let _ = moved_gen(&mut rig);
+    // The second set, whose value the next block takes.
+    assert!(set(&mut rig, 0, 4000, 0.7).0);
     // Blocks: the processor takes the queued value.
     let mut eng = Drive::new(noise(48_000), vec![Bridged::fx(&link)], B);
     for _ in 0..8 {
@@ -281,9 +284,11 @@ fn a_vst3_set_moves_the_generation_again_once_the_processor_took_it() {
     // The child's poll (50 ms) sees the processor took it.
     std::thread::sleep(Duration::from_millis(300));
     let second = moved_gen(&mut rig);
-    assert!(
-        second > first,
-        "the generation moved again once the processor took the value ({first} then {second})"
+    // (The first set's second move, the second set, and its own second move.)
+    assert_eq!(
+        second,
+        first + 3,
+        "the generation moved again once the processor took the value"
     );
 }
 
@@ -389,8 +394,9 @@ fn negotiated_receipt_covers_two_parameters_only_after_the_vst3_processor_runs()
     };
     let stopped = read(1, &mut seen);
     assert_eq!(
-        stopped.applied_param_edit_seq, None,
-        "acceptance did not run the processor"
+        stopped.applied_param_edit_seq,
+        Some(3),
+        "the read of a silent chain runs the processor once"
     );
 
     let mut drive = Drive::new(noise(48_000), vec![Bridged::fx(&link)], B);
@@ -425,7 +431,7 @@ fn negotiated_receipt_covers_two_parameters_only_after_the_vst3_processor_runs()
         let release = f32::from_le_bytes(bytes[20..24].try_into().unwrap());
         (gain, release)
     };
-    assert_eq!(component_values(&stopped.blob), (1.0, 0.05));
+    assert_eq!(component_values(&stopped.blob), (0.75, 0.25));
     assert_eq!(component_values(&applied.blob), (0.75, 0.25));
 }
 
@@ -433,6 +439,19 @@ fn negotiated_receipt_covers_two_parameters_only_after_the_vst3_processor_runs()
 /// 0.75; sequences 1-3): the bridge, its events, the link.
 fn receipt_rig(
     param_ids: &[u32],
+) -> (
+    summoner::supervisor::Bridge,
+    std::sync::mpsc::Receiver<Event>,
+    Arc<summoner_rt::rt::ChainLink>,
+    Vec<Event>,
+) {
+    receipt_rig_with(param_ids, &[(1, 0, 0.5), (2, 1, 0.25), (3, 0, 0.75)])
+}
+
+/// [`receipt_rig`] with these edits (request id, parameter, value).
+fn receipt_rig_with(
+    param_ids: &[u32],
+    edits: &[(u64, u32, f32)],
 ) -> (
     summoner::supervisor::Bridge,
     std::sync::mpsc::Receiver<Event>,
@@ -470,7 +489,7 @@ fn receipt_rig(
     let Event::ChainReady { link, .. } = ready else {
         panic!("the native chain did not become ready: {ready:?}");
     };
-    for (request_id, plugin_id, value) in [(1, 0, 0.5), (2, 1, 0.25), (3, 0, 0.75)] {
+    for &(request_id, plugin_id, value) in edits {
         bridge
             .send(Command::ParamSetCorrelated {
                 key: KEY,
@@ -749,9 +768,15 @@ fn a_state_replaces_the_values_no_block_has_taken() {
     if lab_plugins::absent("a_state_replaces_the_values_no_block_has_taken") {
         return;
     }
+    // (The state before the values: a read of this chain would give them to the plugin.)
+    let earlier = {
+        let (bridge, rx, link, mut seen) = receipt_rig_with(&[], &[]);
+        run_blocks(&link, Vec::new(), 1);
+        let (earlier, values) = component_now(&bridge, &rx, &mut seen, 1);
+        assert_eq!(values, (1.0, 0.05));
+        earlier
+    };
     let (bridge, rx, link, mut seen) = receipt_rig(&[]);
-    let (earlier, values) = component_now(&bridge, &rx, &mut seen, 1);
-    assert_eq!(values, (1.0, 0.05), "no block has taken the three values");
     set_component(&bridge, &rx, &mut seen, 1, &earlier);
     run_blocks(&link, Vec::new(), 4);
     assert_eq!(

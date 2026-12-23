@@ -388,7 +388,8 @@ pub trait Plugin: Send + Sync {
         self.host_set(plugin_id, value).map(|value| (value, None))
     }
     /// A host set still waits for the processor to take it (the host moves the slot's `childGen` again
-    /// once none does). Message thread.
+    /// once none does). Any thread, the chain thread too: must not block, allocate or call the plugin. The host gives a chain
+    /// that plays nothing one short silent block before it reads the state of a slot with such a value.
     fn host_set_pending(&self) -> bool {
         false
     }
