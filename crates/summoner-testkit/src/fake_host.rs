@@ -69,7 +69,8 @@
 //! Flags: `--ignore-slot0` (force route A), `--mutant-reader-pongs` (a mutation: the reader answers the
 //! wedge ping), `--lie-quarantined` (a hostile child: a quarantined slot reports latency 999 and paramCount 77, which
 //! the host application must not believe), `--hang-at-hello` (a child wedged at start: it never answers `hello`; the
-//! spawn-lock test), `--tc-us <period>` (chain threads under the time-constraint policy), `--stats <path>` (write every
+//! spawn-lock test), `--tc-us <period>` (chain threads under the time-constraint policy; on Windows
+//! live ones in the system's audio class, as the plugin-host child's), `--stats <path>` (write every
 //! chain thread's wake-to-run, `key hub ns` per line, against its group's ring stamp, at shutdown; `hub` is a count of
 //! the group's rings, not a block), `--turns <path>`
 //! (a test-only record of the main-loop turns, one `begin` and one `end` line per turn with a take to make: see
@@ -3374,9 +3375,29 @@ fn chain_thread(
     render: bool,
     hist_modelled: bool,
 ) -> Vec<u64> {
+    // Windows: the deadline role this thread holds until it returns, as the plugin-host child's chain thread. The
+    // call for the time constraint does nothing there. Mutation `mutant_fake_chain_role_unasked` (the class never asked
+    // for) fails tests/windows_audio_class.rs.
+    #[cfg(windows)]
+    let mut _role = None;
     if tc_us > 0 {
         let p = Duration::from_micros(tc_us);
         runecraft_ipc::bridge::set_time_constraint(p, p / 2, p);
+        #[cfg(windows)]
+        if !render && !cfg!(mutant_fake_chain_role_unasked) {
+            match runecraft_rt::os::promote_current(runecraft_rt::os::ThreadClass::Realtime {
+                period: p,
+                computation: p / 2,
+                constraint: p,
+            }) {
+                Ok(role) => _role = Some(role),
+                Err(e) => {
+                    runecraft_rt::safe_eprintln!(
+                        "[fake-host] a chain: no audio priority from the system ({e:?})"
+                    )
+                }
+            }
+        }
     }
     let geo = *r.geometry();
     let mf = geo.max_frames as usize;

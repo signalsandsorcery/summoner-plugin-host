@@ -30,6 +30,11 @@ summoner-scan.workspace = true
 name = "supervisor_park_cache"
 harness = false
 
+# Windows: `--tc-us` puts the fake's chain threads into the system's audio class.
+[[test]]
+name = "windows_audio_class"
+harness = false
+
 # The scan supervisor against the fake's scan mode, on every OS: its own binary is the scan child too.
 [[test]]
 name = "scan_mode_supervisor"
@@ -45,6 +50,7 @@ harness = false
 # cases (RUSTFLAGS="--cfg <mutant>" in a separate target dir; never in a normal build).
 # The fake's Windows scan mode: mutant_fake_scan_kill_exits_zero (the Windows kill knobs exit 0) and
 # mutant_fake_scan_ignores_pipes (the Windows scan mode skips the pipe arguments) each fail tests/scan_mode_supervisor.rs
-# on Windows.
+# on Windows. mutant_fake_chain_role_unasked (the fake's chain threads never ask for the audio class) fails
+# tests/windows_audio_class.rs there.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(mutant_fake_parent_read_late)", "cfg(mutant_fake_parent_launchd_alive)", "cfg(mutant_fake_scan_kill_exits_zero)", "cfg(mutant_fake_scan_ignores_pipes)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(mutant_fake_parent_read_late)", "cfg(mutant_fake_parent_launchd_alive)", "cfg(mutant_fake_scan_kill_exits_zero)", "cfg(mutant_fake_scan_ignores_pipes)", "cfg(mutant_fake_chain_role_unasked)"] }
