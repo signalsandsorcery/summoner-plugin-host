@@ -1,6 +1,6 @@
-//! The reader's edges. The child is spawned as the host application spawns it
-//! (`runecraft_ipc::process::unix::spawn_stdio_only`, a socketpair on descriptor 3) and driven with summoner-proto's
-//! codec, by hand:
+//! The reader's edges. The child is spawned as the host application spawns it ([`Link`]: on unix
+//! `runecraft_ipc::process::unix::spawn_stdio_only`, a socketpair on descriptor 3; on Windows the floor's named pipe
+//! and its kill-on-close job) and driven with summoner-proto's codec, by hand:
 //! - a control message the kernel truncates (MSG_CTRUNC: more descriptors than the child's control buffer holds)
 //!   exits 4, "truncated descriptors"; EOF exits 0;
 //! - a `chain.load` whose `instanceId` is present is checked, 0 included; one without it is not;
@@ -9,63 +9,38 @@
 //!   then says), and a state over `MAX_BLOB` is answered `state.get {ok: false, reason: "tooLarge", bytes}` with no blob.
 //!
 //! Every process a test starts is ended by its recorded pid (never by name).
-// The host over a unix socket on fd 3 (socketpairs, descriptor passing, process groups): unix only. The
-// Windows host is driven through the supervisor (the other tests) and tests/windows_*.rs.
-#![cfg(unix)]
+// The tests that hand-build descriptor messages are unix only; the Windows host's objects have theirs in
+// tests/windows_process_model.rs.
 #![forbid(unsafe_code)]
 
 mod common;
 
 use common::*;
-use std::io::{Read, Write};
-use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::net::UnixStream;
+use runecraft_ipc::channel::Transferable;
+use runecraft_ipc::process::ChildExit;
+#[cfg(unix)]
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use summoner_proto::codec::{self, Direction, Frame, kind};
 use summoner_proto::layout::Geometry;
 use summoner_rt::region::{ChildPage, Region};
 
-struct Child {
+/// The child process and this end of its channel.
+#[cfg(unix)]
+struct Link {
     pid: u32,
-    sock: UnixStream,
-    dec: codec::Decoder,
-    pending: Vec<Frame>,
-    home: PathBuf,
-    _page: ChildPage,
-    /// The `hello` reply (with its page pair).
-    hello: Option<codec::HelloReply>,
+    sock: std::os::unix::net::UnixStream,
 }
 
-impl Child {
-    /// A live child, its `hello` answered (the page sent with it).
-    fn up(name: &str) -> Child {
-        Child::up_with(name, &[], &[])
-    }
-
-    /// [`Child::up`] with more arguments and environment.
-    fn up_with(name: &str, args: &[&str], extra_env: &[(&str, &str)]) -> Child {
-        let (mut c, pfd) = Child::spawned_with(name, args, extra_env);
-        let hello = codec::Hello::new(name.into(), 1);
-        c.send_fd(kind::HELLO, 1, &hello, &pfd);
-        let f = c
-            .frame(|f| f.header.id == 1, Duration::from_secs(10))
-            .expect("hello's reply");
-        c.hello = f.meta_as().ok();
-        c
-    }
-
-    /// A spawned child before its `hello`, and the page's descriptor the `hello` would carry.
-    fn spawned_with(
-        name: &str,
-        args: &[&str],
-        extra_env: &[(&str, &str)],
-    ) -> (Child, runecraft_ipc::channel::Transferable) {
-        let home = scratch(name);
-        let (ours, theirs) = UnixStream::pair().unwrap();
+#[cfg(unix)]
+impl Link {
+    fn spawn(home: &std::path::Path, args: &[&str], extra_env: &[(&str, &str)]) -> Link {
+        use std::os::fd::AsFd;
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
         let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
-            ("HOME".into(), home.clone().into()),
-            ("CFFIXED_USER_HOME".into(), home.clone().into()),
+            ("HOME".into(), home.into()),
+            ("CFFIXED_USER_HOME".into(), home.into()),
             ("SUMMONER_LAB_DEATH".into(), "kill".into()),
         ];
         env.extend(extra_env.iter().map(|(k, v)| (k.into(), v.into())));
@@ -81,14 +56,161 @@ impl Child {
         drop(theirs);
         ours.set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();
+        Link { pid, sock: ours }
+    }
+
+    /// `frame` with `objs` (its first byte carries the descriptor, as the supervisor sends one).
+    fn send(&mut self, frame: &[u8], objs: &[&Transferable]) {
+        use std::io::Write;
+        use std::os::fd::AsFd;
+        let sent = match objs {
+            [] => 0,
+            [one] => runecraft_ipc::uds::send_with_fd(&self.sock, frame, one.as_fd()).unwrap(),
+            more => panic!("{} descriptors on one frame", more.len()),
+        };
+        self.sock.write_all(&frame[sent..]).unwrap();
+    }
+
+    /// The bytes that came within a short wait: `Some(0)` when the child's end is closed, `None` when nothing came.
+    fn recv(&mut self, buf: &mut [u8]) -> Option<usize> {
+        std::io::Read::read(&mut self.sock, buf).ok()
+    }
+
+    /// Our end closed: the child reads the end of the stream.
+    fn close(&mut self) {
+        self.sock.shutdown(std::net::Shutdown::Both).unwrap();
+    }
+
+    fn exit(&self) -> ChildExit {
+        runecraft_ipc::process::unix::wait_child(self.pid).expect("reap our child")
+    }
+
+    /// Ends our own child, by its recorded pid; harmless if it is gone already.
+    fn kill(&self) {
+        common::sigkill(self.pid);
+        let _ = runecraft_ipc::process::unix::wait_child(self.pid);
+    }
+}
+
+/// The child process and this end of its channel.
+#[cfg(windows)]
+struct Link {
+    child: runecraft_ipc::process::Child,
+    /// `None` once closed.
+    ends: Option<(
+        runecraft_ipc::channel::ChanTx,
+        runecraft_ipc::channel::ChanRx,
+    )>,
+}
+
+#[cfg(windows)]
+impl Link {
+    fn spawn(home: &std::path::Path, args: &[&str], extra_env: &[(&str, &str)]) -> Link {
+        let (parent, end) = runecraft_ipc::channel::channel_pair().expect("a channel pair");
+        // The system's own variables stay: a Windows process needs some of them to load its libraries.
+        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+        for name in ["HOME", "TMP", "TEMP"] {
+            env.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
+            env.push((name.into(), home.into()));
+        }
+        env.push(("SUMMONER_LAB_DEATH".into(), "kill".into()));
+        env.extend(extra_env.iter().map(|(k, v)| (k.into(), v.into())));
+        let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
+        let child = runecraft_ipc::process::spawn_child(
+            &runecraft_ipc::process::Spawn::new(&child_bin(), &args, &env),
+            end,
+        )
+        .expect("spawn");
+        let ends = parent.bind(&child).expect("the child connects");
+        Link {
+            child,
+            ends: Some(ends),
+        }
+    }
+
+    fn send(&mut self, frame: &[u8], objs: &[&Transferable]) {
+        let (tx, _) = self.ends.as_mut().expect("an open channel");
+        tx.send(frame, objs, Instant::now() + Duration::from_secs(10))
+            .unwrap();
+    }
+
+    /// The bytes that came within a short wait: `Some(0)` when the child's end is closed, `None` when nothing came.
+    fn recv(&mut self, buf: &mut [u8]) -> Option<usize> {
+        use runecraft_ipc::channel::RecvStatus;
+        let (_, rx) = self.ends.as_mut()?;
+        let until = Instant::now() + Duration::from_millis(200);
+        match rx.recv(buf, &mut Vec::new(), Some(until)) {
+            Ok(RecvStatus::Data(n)) => Some(n),
+            Ok(RecvStatus::TimedOut) => None,
+            _ => Some(0),
+        }
+    }
+
+    /// Our end closed: the child reads the end of the stream.
+    fn close(&mut self) {
+        self.ends = None;
+    }
+
+    fn exit(&self) -> ChildExit {
+        self.child
+            .wait(Some(Instant::now() + Duration::from_secs(10)))
+            .expect("wait")
+            .expect("the child ends within 10 s")
+    }
+
+    fn kill(&self) {
+        self.child.kill();
+    }
+}
+
+struct Child {
+    link: Link,
+    dec: codec::Decoder,
+    pending: Vec<Frame>,
+    home: PathBuf,
+    _page: ChildPage,
+    /// The next chain's waiter slot on the page's hubs (Windows; a unix `chain.load` names none).
+    fan_slot: u8,
+    /// The `hello` reply (with its page pair).
+    hello: Option<codec::HelloReply>,
+}
+
+impl Child {
+    /// A live child, its `hello` answered (the page sent with it).
+    fn up(name: &str) -> Child {
+        Child::up_with(name, &[], &[])
+    }
+
+    /// [`Child::up`] with more arguments and environment.
+    fn up_with(name: &str, args: &[&str], extra_env: &[(&str, &str)]) -> Child {
+        let (mut c, pfd) = Child::spawned_with(name, args, extra_env);
+        let mut objs = vec![pfd];
+        objs.extend(c._page.bell_transferables().expect("the hub set's objects"));
+        let hello = codec::Hello::new(name.into(), objs.len() as u32);
+        c.send_objs(kind::HELLO, 1, &hello, &objs);
+        let f = c
+            .frame(|f| f.header.id == 1, Duration::from_secs(10))
+            .expect("hello's reply");
+        c.hello = f.meta_as().ok();
+        c
+    }
+
+    /// A spawned child before its `hello`, and the page's descriptor the `hello` would carry.
+    fn spawned_with(
+        name: &str,
+        args: &[&str],
+        extra_env: &[(&str, &str)],
+    ) -> (Child, Transferable) {
+        let home = scratch(name);
+        let link = Link::spawn(&home, args, extra_env);
         let (page, pfd) = ChildPage::create().expect("the child page");
         let c = Child {
-            pid,
-            sock: ours,
+            link,
             dec: codec::Decoder::new(Direction::ToHost),
             pending: Vec::new(),
             home,
             _page: page,
+            fan_slot: 0,
             hello: None,
         };
         (c, pfd)
@@ -96,8 +218,9 @@ impl Child {
 
     /// A frame sent with `n` descriptors (each `/dev/null`) on its first byte, by a Python process holding a dup of
     /// our end as its stdin (the standard library's `sendmsg`; no unsafe code here, and no descriptor of ours).
+    #[cfg(unix)]
     fn send_with_null_fds(&self, frame: &[u8], n: usize) {
-        let dup = OwnedFd::from(self.sock.try_clone().unwrap());
+        let dup = OwnedFd::from(self.link.sock.try_clone().unwrap());
         let py = format!(
             r#"
 import array, os, socket, sys
@@ -123,8 +246,9 @@ s.sendall(frame[1:])
     /// counted: the descriptors these tests follow (a load's region, a stray) are files, and a thread's realtime grant
     /// opens and closes a system-bus connection of its own, which a count taken at that moment would include. A
     /// descriptor closed between the listing and its link read is not counted.
+    #[cfg(unix)]
     fn open_fds(&self) -> usize {
-        let proc_dir = PathBuf::from(format!("/proc/{}/fd", self.pid));
+        let proc_dir = PathBuf::from(format!("/proc/{}/fd", self.link.pid));
         if proc_dir.is_dir() {
             return std::fs::read_dir(proc_dir)
                 .unwrap()
@@ -139,7 +263,7 @@ s.sendall(frame[1:])
             .args([
                 "-a",
                 "-p",
-                &self.pid.to_string(),
+                &self.link.pid.to_string(),
                 "-d",
                 "0-65535",
                 "-F",
@@ -153,18 +277,39 @@ s.sendall(frame[1:])
             .count()
     }
 
-    /// A request with one descriptor (its first byte carries it, as the supervisor sends one).
-    fn send_fd<T: serde::Serialize>(&mut self, k: u16, id: u64, meta: &T, fd: &impl AsFd) {
+    /// A request with the objects its kind carries.
+    fn send_objs<T: serde::Serialize>(&mut self, k: u16, id: u64, meta: &T, objs: &[Transferable]) {
         let frame = codec::encode_msg(k, codec::FF_FDS, id, meta, &[]);
-        let n = runecraft_ipc::uds::send_with_fd(&self.sock, &frame, fd.as_fd()).unwrap();
-        self.sock.write_all(&frame[n..]).unwrap();
+        self.link.send(&frame, &objs.iter().collect::<Vec<_>>());
+    }
+
+    /// The objects a `chain.load` of `region` carries (on unix the region's descriptor alone; on Windows its doorbells
+    /// and the chain's waiter too), written into `m` with the waiter's slot.
+    fn load_objs(
+        &mut self,
+        m: &mut codec::ChainLoad,
+        region: &Region,
+        fd: Transferable,
+    ) -> Vec<Transferable> {
+        let mut objs = vec![fd];
+        if cfg!(windows) {
+            objs.extend(region.bell_transferables().expect("the region's doorbells"));
+            objs.extend(
+                self._page
+                    .hub_waiter_objects(self.fan_slot)
+                    .expect("a waiter slot"),
+            );
+            m.fan_slot = Some(self.fan_slot);
+            self.fan_slot += 1;
+        }
+        m.fds = objs.len() as u32;
+        objs
     }
 
     /// A request without descriptors.
     fn send<T: serde::Serialize>(&mut self, k: u16, id: u64, meta: &T, blob: &[u8]) {
-        self.sock
-            .write_all(&codec::encode_msg(k, 0, id, meta, blob))
-            .unwrap();
+        self.link
+            .send(&codec::encode_msg(k, 0, id, meta, blob), &[]);
     }
 
     /// The first frame matching `pred`, within `within`.
@@ -178,15 +323,15 @@ s.sendall(frame[1:])
                 return None;
             }
             let mut buf = [0u8; 65536];
-            match self.sock.read(&mut buf) {
-                Ok(0) => return None,
-                Ok(n) => {
+            match self.link.recv(&mut buf) {
+                Some(0) => return None,
+                Some(n) => {
                     let p = &mut self.pending;
                     self.dec
                         .feed(&buf[..n], &mut |f| p.push(f))
                         .expect("a frame");
                 }
-                Err(_) => {}
+                None => {}
             }
         }
     }
@@ -208,7 +353,7 @@ s.sendall(frame[1:])
             ..Geometry::stereo(64)
         };
         let (region, fd) = Region::create(geo, key, SR, 0).expect("a region");
-        let mut m = serde_json::to_value({
+        let mut msg = {
             let mut msg1 = codec::ChainLoad::default();
             msg1.chain_key = key;
             msg1.instance_id = region.instance_id();
@@ -219,7 +364,6 @@ s.sendall(frame[1:])
             msg1.max_midi = geo.max_midi;
             msg1.max_params = geo.max_params;
             msg1.tap_slot = geo.tap_slot;
-            msg1.fds = 1;
             msg1.slots = slots
                 .iter()
                 .map(|x| {
@@ -229,12 +373,13 @@ s.sendall(frame[1:])
                 })
                 .collect();
             msg1
-        })
-        .unwrap();
+        };
+        let objs = self.load_objs(&mut msg, &region, fd);
+        let mut m = serde_json::to_value(msg).unwrap();
         if let (Some(o), Some(e)) = (m.as_object_mut(), extra.as_object()) {
             o.extend(e.clone());
         }
-        self.send_fd(kind::CHAIN_LOAD, 200 + key, &m, &fd);
+        self.send_objs(kind::CHAIN_LOAD, 200 + key, &m, &objs);
         let loaded = self
             .frame(
                 |f| f.header.kind == kind::CHAIN_LOADED && f.header.id == 0,
@@ -272,7 +417,7 @@ s.sendall(frame[1:])
             ..Geometry::stereo(64)
         };
         let (region, fd) = Region::create(geo, key, SR, 0).expect("a region");
-        let mut m = serde_json::to_value({
+        let mut msg = {
             let mut msg1 = codec::ChainLoad::default();
             msg1.chain_key = key;
             msg1.instance_id = 0;
@@ -283,7 +428,6 @@ s.sendall(frame[1:])
             msg1.max_midi = geo.max_midi;
             msg1.max_params = geo.max_params;
             msg1.tap_slot = geo.tap_slot;
-            msg1.fds = 1;
             msg1.slots = slots
                 .iter()
                 .map(|x| {
@@ -293,27 +437,26 @@ s.sendall(frame[1:])
                 })
                 .collect();
             msg1
-        })
-        .unwrap();
+        };
+        let objs = self.load_objs(&mut msg, &region, fd);
+        let mut m = serde_json::to_value(msg).unwrap();
         let o = m.as_object_mut().unwrap();
         o.remove("instanceId");
         if let Some(v) = id(region.instance_id()) {
             o.insert("instanceId".into(), v.into());
         }
-        self.send_fd(kind::CHAIN_LOAD, 100 + key, &m, &fd);
+        self.send_objs(kind::CHAIN_LOAD, 100 + key, &m, &objs);
         region
     }
 
-    fn exit(&self) -> runecraft_ipc::process::ChildExit {
-        runecraft_ipc::process::unix::wait_child(self.pid).expect("reap our child")
+    fn exit(&self) -> ChildExit {
+        self.link.exit()
     }
 }
 
 impl Drop for Child {
     fn drop(&mut self) {
-        // Our own child, by its recorded pid; harmless if it is gone already.
-        common::sigkill(self.pid);
-        let _ = runecraft_ipc::process::unix::wait_child(self.pid);
+        self.link.kill();
         let _ = std::fs::remove_dir_all(&self.home);
     }
 }
@@ -321,10 +464,11 @@ impl Drop for Child {
 /// Five descriptors in one `sendmsg` (the child's control buffer holds four: the FFI crate's `MAX_FDS`), sent by a
 /// Python process that holds a dup of our end as its stdin (the standard library's `sendmsg`; no unsafe code here). The
 /// kernel truncates the control message; the child dies 4 on MSG_CTRUNC.
+#[cfg(unix)]
 #[test]
 fn a_truncated_control_message_exits_4() {
     let c = Child::up("o4-ctrunc");
-    let dup = OwnedFd::from(c.sock.try_clone().unwrap());
+    let dup = OwnedFd::from(c.link.sock.try_clone().unwrap());
     let py = r#"
 import array, os, socket
 s = socket.socket(fileno=0)
@@ -341,7 +485,7 @@ s.sendmsg([b"\0"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds)
     assert!(ok, "the sender ran");
     assert_eq!(
         c.exit(),
-        runecraft_ipc::process::ChildExit::Exited(4),
+        ChildExit::Exited(4),
         "MSG_CTRUNC: truncated descriptors"
     );
 }
@@ -349,14 +493,15 @@ s.sendmsg([b"\0"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds)
 /// The control: the same child, the socket closed (EOF), exits 0.
 #[test]
 fn eof_exits_0() {
-    let c = Child::up("o4-eof");
-    c.sock.shutdown(std::net::Shutdown::Both).unwrap();
-    assert_eq!(c.exit(), runecraft_ipc::process::ChildExit::Exited(0));
+    let mut c = Child::up("o4-eof");
+    c.link.close();
+    assert_eq!(c.exit(), ChildExit::Exited(0));
 }
 
 /// A `hello` carrying two descriptors (a unix `hello` carries the child page alone): a mismatched pair. The child
 /// exits 6 (`EXIT_PAIR_MISMATCH`) before any reply, its page never opened. Mutation `mutant_hello_extra_fd_accepted`
 /// (the page opened from the first descriptor, here /dev/null) exits 5 instead.
+#[cfg(unix)]
 #[test]
 fn a_hello_with_two_descriptors_exits_6_before_any_reply() {
     let (mut c, _pfd) = Child::spawned_with("o6-hello", &[], &[]);
@@ -370,11 +515,7 @@ fn a_hello_with_two_descriptors_exits_6_before_any_reply() {
             .is_none(),
         "no reply to the refused hello"
     );
-    assert_eq!(
-        c.exit(),
-        runecraft_ipc::process::ChildExit::Exited(6),
-        "a mismatched pair"
-    );
+    assert_eq!(c.exit(), ChildExit::Exited(6), "a mismatched pair");
 }
 
 /// A `chain.load` carrying two descriptors (a unix `chain.load` carries its region alone): that load fails
@@ -382,6 +523,7 @@ fn a_hello_with_two_descriptors_exits_6_before_any_reply() {
 /// no more descriptors after three such loads than before), and the child and its next load go on. Mutation
 /// `mutant_load_extra_fd_accepted` (the region mapped from the first, here /dev/null, which fails as a region error)
 /// fails the reason check.
+#[cfg(unix)]
 #[test]
 fn a_chain_load_with_two_descriptors_fails_alone_and_leaks_nothing() {
     let dir = scratch("o6-load-log");
@@ -454,6 +596,7 @@ fn a_chain_load_with_two_descriptors_fails_alone_and_leaks_nothing() {
 /// next frame boundary, never handed to a later frame: the next `chain.load` maps its own region, and the
 /// child holds no more descriptors than one load adds. Mutation `mutant_stray_fds_kept` (the stray stays queued: the
 /// load maps /dev/null, a region error) fails it.
+#[cfg(unix)]
 #[test]
 fn a_stray_descriptor_is_closed_and_never_handed_to_the_next_load() {
     let mut c = Child::up("o7-stray");
@@ -485,6 +628,7 @@ fn a_stray_descriptor_is_closed_and_never_handed_to_the_next_load() {
 /// waits in the queue: a stray judged then would close A's and hand B's to A, and B would die for want of one (exit
 /// 5). Strays are judged only at a frame boundary, so each load takes its own (both fail as /dev/null regions) and the
 /// child goes on. (macOS starts a recv at the descriptor-bearing byte, so the case never forms there.)
+#[cfg(unix)]
 #[test]
 fn a_frame_boundary_inside_one_recv_hands_each_load_its_own_descriptor() {
     let mut c = Child::up("o8-split");
@@ -500,7 +644,7 @@ fn a_frame_boundary_inside_one_recv_hands_each_load_its_own_descriptor() {
     };
     let (a, b) = (load(51), load(52));
     let hex = |f: &[u8]| -> String { f.iter().map(|x| format!("{x:02x}")).collect() };
-    let dup = OwnedFd::from(c.sock.try_clone().unwrap());
+    let dup = OwnedFd::from(c.link.sock.try_clone().unwrap());
     let py = r#"
 import array, os, signal, socket, sys, time
 s = socket.socket(fileno=0)
@@ -517,7 +661,14 @@ time.sleep(0.1)
 os.kill(pid, signal.SIGCONT)
 "#;
     let ok = std::process::Command::new("/usr/bin/python3")
-        .args(["-I", "-c", py, &c.pid.to_string(), &hex(&a), &hex(&b)])
+        .args([
+            "-I",
+            "-c",
+            py,
+            &c.link.pid.to_string(),
+            &hex(&a),
+            &hex(&b),
+        ])
         .stdin(std::process::Stdio::from(dup))
         .env_clear()
         .status()
@@ -672,7 +823,7 @@ fn chain_loaded_carries_has_editor() {
         ..Geometry::stereo(64)
     };
     let (region, fd) = Region::create(geo, 8, SR, 0).expect("a region");
-    let m = {
+    let mut m = {
         let mut msg1 = codec::ChainLoad::default();
         msg1.chain_key = 8;
         msg1.instance_id = region.instance_id();
@@ -683,17 +834,21 @@ fn chain_loaded_carries_has_editor() {
         msg1.max_midi = geo.max_midi;
         msg1.max_params = geo.max_params;
         msg1.tap_slot = geo.tap_slot;
-        msg1.fds = 1;
         msg1.slots = [
             r#"{"format":"fake","fake":{"name":"g"}}"#,
-            r#"{"format":"vst3","path":"/nowhere/none.vst3","classId":"00000000000000000000000000000000","name":"none"}"#,
+            if cfg!(windows) {
+                r#"{"format":"vst3","path":"C:\\nowhere\\none.vst3","classId":"00000000000000000000000000000000","name":"none"}"#
+            } else {
+                r#"{"format":"vst3","path":"/nowhere/none.vst3","classId":"00000000000000000000000000000000","name":"none"}"#
+            },
         ]
         .iter()
         .map(|x| { let mut msg = codec::SlotDesc::default(); msg.plugin = slot(x); msg })
         .collect();
         msg1
     };
-    c.send_fd(kind::CHAIN_LOAD, 108, &m, &fd);
+    let objs = c.load_objs(&mut m, &region, fd);
+    c.send_objs(kind::CHAIN_LOAD, 108, &m, &objs);
     let f = c
         .frame(
             |f| f.header.kind == kind::CHAIN_LOADED && f.header.id == 0,
@@ -714,7 +869,7 @@ fn chain_loaded_carries_has_editor() {
 /// The records of a child's log folder (each line one JSON record), once its drainer flushed (250 ms).
 fn records(dir: &std::path::Path) -> Vec<serde_json::Value> {
     std::thread::sleep(Duration::from_millis(600));
-    let cur = std::fs::read_link(dir.join("current")).expect("a current link");
+    let cur = common::current_log(dir);
     std::fs::read_to_string(dir.join(cur))
         .unwrap()
         .lines()
@@ -726,7 +881,7 @@ fn records(dir: &std::path::Path) -> Vec<serde_json::Value> {
 fn logged_child(name: &str, levels: &str) -> (Child, PathBuf) {
     let dir = scratch(&format!("{name}-logs"));
     std::fs::create_dir_all(&dir).unwrap();
-    let dir = dir.canonicalize().unwrap();
+    let dir = common::canonical(&dir);
     let d = dir.to_str().unwrap().to_string();
     let c = Child::up_with(name, &["--log-dir", &d], &[("SUMMONER_LOG", levels)]);
     (c, dir)
@@ -1046,11 +1201,13 @@ fn a_nested_fault_on_a_chain_thread_dies_of_the_second_signal_with_one_log() {
     // SIGBUS is 7 on every Linux this runs on (x86-64 and aarch64 alike; the test crate takes no libc).
     assert_eq!(
         c.exit(),
-        runecraft_ipc::process::ChildExit::Signaled(7),
+        ChildExit::Signaled(7),
         "died of the second signal"
     );
-    let log = std::fs::read_to_string(logs.join(summoner_proto::host_names::crash_log_name(c.pid)))
-        .expect("the crash log");
+    let log = std::fs::read_to_string(
+        logs.join(summoner_proto::host_names::crash_log_name(c.link.pid)),
+    )
+    .expect("the crash log");
     assert_eq!(
         log.matches(summoner_proto::host_names::CRASH_BANNER)
             .count(),
@@ -1238,8 +1395,8 @@ mod worker_unpark {
                 .frame(is_unparked, Duration::from_millis(100))
                 .is_none()
         );
-        child.sock.shutdown(std::net::Shutdown::Both).unwrap();
-        assert_eq!(child.exit(), runecraft_ipc::process::ChildExit::Exited(0));
+        child.link.close();
+        assert_eq!(child.exit(), ChildExit::Exited(0));
     }
 
     #[test]
