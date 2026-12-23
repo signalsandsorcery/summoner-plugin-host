@@ -225,6 +225,15 @@ fn complete_unparks(sh: &Shared) -> bool {
     chains.iter().any(|c| c.unpark_pending())
 }
 
+/// The processor took the host's values: the state may have moved again (a VST3 whose processor keeps its own copy), so the
+/// slot's childGen moves once more. Message thread.
+fn values_taken(s: &SlotEntry, p: &dyn summoner_proc::Plugin) {
+    if s.host_set_waiting.load(Ordering::SeqCst) && !p.host_set_pending() {
+        s.host_set_waiting.store(false, Ordering::SeqCst);
+        s.child_gen.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// The least time between two `slot.restart_unapplied` records of one slot (a plugin that keeps announcing latency
 /// changes it never makes is recorded once, then once a minute with a count).
 const UNAPPLIED_LOG_EVERY: Duration = Duration::from_secs(60);
@@ -255,12 +264,7 @@ fn poll_plugins(sh: &Shared, mouse_down: bool) -> bool {
             if s.edits_seen.swap(edits, Ordering::SeqCst) != edits {
                 s.child_gen.fetch_add(1, Ordering::SeqCst);
             }
-            // The processor took the host's values: the state may have moved again (a VST3 whose
-            // processor keeps its own copy), so the slot's childGen moves once more.
-            if s.host_set_waiting.load(Ordering::SeqCst) && !p.host_set_pending() {
-                s.host_set_waiting.store(false, Ordering::SeqCst);
-                s.child_gen.fetch_add(1, Ordering::SeqCst);
-            }
+            values_taken(s, p.as_ref());
             look_at_hand(s, p.as_ref(), edits, mouse_down);
             s.polling.store(true, Ordering::SeqCst);
             match p.poll() {
@@ -2100,6 +2104,11 @@ fn get_state(sh: &Shared, id: u64, m: codec::StateGet) {
     };
     sh.status(OP_GET_STATE, m.chain_key, m.slot, &s.name);
     c.settle_edits(i);
+    // Counted before the read, so the state is told at the generation it has. Mutation `mutant_taken_told_late`: at the
+    // next look at the plugins, and the application reads the same state twice.
+    if !cfg!(mutant_taken_told_late) {
+        values_taken(s, p.as_ref());
+    }
     let blob = framed_state(p.as_ref(), sh.param_edit_receipts.load(Ordering::Acquire));
     sh.clear_status();
     let child_gen = s.child_gen.load(Ordering::SeqCst);
@@ -2192,6 +2201,7 @@ fn editor_close(sh: &Shared, ui: &mut Ui, m: codec::EditorRef) {
         // The window ends a turn in it: counted now, so whoever hears of the close and asks finds it told.
         look_at_hand(s, p.as_ref(), p.edits(), false);
         c.settle_edits(i);
+        values_taken(s, p.as_ref());
         let blob = framed(p.as_ref());
         sh.clear_status();
         // A state blob, as state.get answers. Every window the child closes is
