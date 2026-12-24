@@ -861,7 +861,8 @@ impl Instance {
         Ok(v)
     }
 
-    /// Sets the component chunk (`which` 0, then the controller's component state) or the controller chunk (1).
+    /// Sets the component chunk (`which` 0, then the controller's component state) or the controller chunk (1); 2 tells the
+    /// controller alone what the component's chunk is.
     pub fn set_state(&self, which: i32, bytes: &[u8]) -> Result<(), Error> {
         // SAFETY: `raw` is live; `bytes` outlives the call and the shim only reads it.
         check(unsafe {

@@ -563,6 +563,24 @@ impl Plugin for Vst3Plugin {
         self.set_host_parameter(plugin_id, value, true)
     }
 
+    /// The component's chunk as it is now, told to the controller again (`setComponentState`): the values it shows are those
+    /// of the state the processor took. Mutation `mutant_state_shown_early`: the controller keeps what it was told with the
+    /// state.
+    fn state_taken(&self) -> bool {
+        if cfg!(mutant_state_shown_early) {
+            return true;
+        }
+        if self.host_set_pending() || self.edits_waiting() {
+            return false;
+        }
+        let inst = self.0.inst.lock().unwrap();
+        self.flush_controller(&inst);
+        if let Ok(now) = inst.state(0) {
+            let _ = inst.set_state(2, &now);
+        }
+        true
+    }
+
     fn host_set_pending(&self) -> bool {
         self.0
             .pending

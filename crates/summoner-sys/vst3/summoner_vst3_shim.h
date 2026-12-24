@@ -166,7 +166,8 @@ int summoner_vst3_controller_get_param(summoner_vst3_plugin* p, uint32_t id, dou
 // IMidiMapping: the parameter a MIDI controller (0-127, 128 aftertouch, 129 pitch bend) maps to.
 int summoner_vst3_midi_mapping(summoner_vst3_plugin* p, int16_t channel, int16_t cc, uint32_t* id) SUMMONER_NOEXCEPT;
 // Chunks: which 0 = component (IComponent::getState / setState, then IEditController::setComponentState),
-// which 1 = controller (IEditController::getState / setState). get: *data is malloc'd, freed by summoner_vst3_free.
+// which 1 = controller (IEditController::getState / setState), which 2 (set only) = the component's chunk told to the
+// controller alone (IEditController::setComponentState). get: *data is malloc'd, freed by summoner_vst3_free.
 int summoner_vst3_state_get(summoner_vst3_plugin* p, int32_t which, uint8_t** data, size_t* len) SUMMONER_NOEXCEPT;
 int summoner_vst3_state_set(summoner_vst3_plugin* p, int32_t which, const uint8_t* data, size_t len) SUMMONER_NOEXCEPT;
 void summoner_vst3_free(void* data) SUMMONER_NOEXCEPT;

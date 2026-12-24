@@ -79,6 +79,12 @@ pub struct SlotEntry {
     /// A host `param.set` left a value for the processor; the poll moves `child_gen` once the plugin says
     /// none waits ([`summoner_proc::Plugin::host_set_pending`]), so a capture after it reads the applied state.
     pub host_set_waiting: AtomicBool,
+    /// The states given to the plugin (message thread), and how many of them a block has begun after and ended since
+    /// (chain thread): a plugin may take a state only in its next block.
+    pub states_set: AtomicU64,
+    pub states_taken: AtomicU64,
+    /// How many of them the plugin was told a block took ([`summoner_proc::Plugin::state_taken`], message thread).
+    pub states_told: AtomicU64,
     /// The `slot.restart_unapplied` records' rate limit (message thread).
     pub unapplied: RateLimit,
     /// A take that was given up (or deferred: the turn's one wait spent), re-attempted each turn (message thread).
@@ -103,11 +109,15 @@ pub struct SlotEntry {
 }
 
 impl SlotEntry {
-    /// Something the state should hold waits for the plugin's next block: an edit of its own window, or a value the
-    /// application set. Any thread. Mutation `mutant_set_values_wait`: the values are not looked at.
+    /// Something the state should hold waits for the plugin's next block: an edit of its own window, a value the
+    /// application set, or a state it was given. Any thread. Mutations `mutant_set_values_wait`, `mutant_set_state_waits`:
+    /// the values, the state are not looked at.
     fn waits_for_a_block(&self) -> bool {
         self.plugin.as_ref().is_some_and(|p| {
             p.edits_waiting()
+                || self.states_taken.load(Ordering::Acquire)
+                    != self.states_set.load(Ordering::Acquire)
+                    && !cfg!(mutant_set_state_waits)
                 || self.host_set_waiting.load(Ordering::SeqCst)
                     && p.host_set_pending()
                     && !cfg!(mutant_set_values_wait)
@@ -571,6 +581,53 @@ impl Chain {
         last.0 == self.region.seq().load(Ordering::Acquire) && last.1.elapsed() >= span
     }
 
+    /// Slot `i` was given a state (message thread). A plugin that has run may take it only in its next block, and in a song
+    /// that plays nothing none comes: it would go on giving back the state before it. A chain at rest is asked for the
+    /// silent block now; one that plays takes the state with its own next block, and nobody waits for that.
+    /// Mutation `mutant_state_at_rest_waits`: only the next read asks.
+    pub fn state_given(&self, i: usize) {
+        let Some(s) = self.slots.get(i) else {
+            return;
+        };
+        s.states_set.fetch_add(1, Ordering::AcqRel);
+        let parked = self.routing.load(Ordering::Acquire) & PARKED_BIT != 0;
+        if (parked || self.silent_for(self.two_blocks())) && !cfg!(mutant_state_at_rest_waits) {
+            self.settle_edits(i);
+        }
+        self.tell_states_taken(s);
+    }
+
+    /// Before slot `i`'s values are shown (message thread): a state it was given and no block has taken is taken first, as
+    /// before a state read. Mutation `mutant_list_before_the_state`: the values are read as they stand.
+    pub fn settle_state(&self, i: usize) {
+        if let Some(s) = self.slots.get(i)
+            && s.states_told.load(Ordering::Relaxed) != s.states_set.load(Ordering::Acquire)
+            && !cfg!(mutant_list_before_the_state)
+        {
+            self.settle_edits(i);
+            self.tell_states_taken(s);
+        }
+    }
+
+    /// Slot `s`'s plugin is told once a block has run after its last state, so that it shows the values of that state (every
+    /// plugin poll; message thread).
+    pub fn tell_states_taken(&self, s: &SlotEntry) {
+        let set = s.states_set.load(Ordering::Acquire);
+        if !self.render
+            && s.states_told.load(Ordering::Relaxed) != set
+            && s.states_taken.load(Ordering::Acquire) == set
+            && s.plugin.as_ref().is_some_and(|p| p.state_taken())
+        {
+            s.states_told.store(set, Ordering::Relaxed);
+        }
+    }
+
+    /// The time in which a chain that plays has had two blocks.
+    fn two_blocks(&self) -> Duration {
+        Duration::from_secs_f64(2.0 * self.geo.max_frames as f64 / self.rate)
+            .clamp(Duration::from_millis(20), IDLE_WAIT)
+    }
+
     /// Before slot `i`'s state is read (message thread): the edits of its window and the values the application set that no
     /// block has taken are in the plugin, so the state holds them also in a song that plays nothing. A chain that plays takes them with its next block, and
     /// is given two blocks' time to; a parked one, and one that had no block for that long, is asked for a silent block
@@ -581,8 +638,7 @@ impl Chain {
             return;
         }
         let step = Duration::from_micros(500);
-        let two = Duration::from_secs_f64(2.0 * self.geo.max_frames as f64 / self.rate)
-            .clamp(Duration::from_millis(20), IDLE_WAIT);
+        let two = self.two_blocks();
         // Mutation `mutant_silence_unseen`: a silent chain is waited for as a playing one.
         let silent = self.silent_for(two) && !cfg!(mutant_silence_unseen);
         if self.routing.load(Ordering::Acquire) & PARKED_BIT == 0 && !silent {
@@ -614,6 +670,11 @@ impl Chain {
             }
         }
         self.edits_asked.store(false, Ordering::SeqCst);
+        // A plugin that gets no block at all (it could not be prepared) is not waited for again.
+        if let Some(s) = self.slots.get(i) {
+            s.states_taken
+                .store(s.states_set.load(Ordering::Acquire), Ordering::Release);
+        }
     }
 
     /// Stop the thread and join it within `ms`; `None` when it is wedged inside a plugin (it is abandoned: the
@@ -1008,7 +1069,7 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
 /// plugin's own movement or tail.
 const IDLE_FRAMES: usize = 32;
 
-/// The edits of the plugins' own windows, and the values the application set, that wait for a block, taken in one short silent block of the host's own, whose
+/// The edits of the plugins' own windows, and the values and states the application set, that wait for a block, taken in one short silent block of the host's own, whose
 /// output nobody hears: only for a slot that has such edits, and only between the application's blocks (the message
 /// thread asks for it, [`Chain::settle_edits`]). Nothing of it goes to the application: no ack, no meter, no late count.
 /// `last`: the last block's number, whose tempo and place the plugin is told again, stopped.
@@ -1043,6 +1104,7 @@ fn take_idle_edits(c: &Chain, s: &mut Scratch, last: u64) {
         for b in s.bufs.iter_mut() {
             b[..frames].fill(0.0);
         }
+        let given = entry.states_set.load(Ordering::Acquire);
         // A plugin that dies in it is named, as in any block.
         c.region.in_slot().store(k as u32 + 1, Ordering::Release);
         let io = pr.ios.get(k).copied().unwrap_or_default();
@@ -1061,6 +1123,7 @@ fn take_idle_edits(c: &Chain, s: &mut Scratch, last: u64) {
             })
         }));
         c.region.in_slot().store(0, Ordering::Release);
+        entry.states_taken.store(given, Ordering::Release);
         entry.idle_blocks.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -1409,6 +1472,7 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
                 .filter(|_| call)
             {
                 entry.calls.fetch_add(1, Ordering::Relaxed);
+                let given = entry.states_set.load(Ordering::Acquire);
                 r.in_slot().store(k as u32 + 1, Ordering::Release);
                 // The slot channel rule around the call, on the slot's buses as cached at prepare. After the
                 // bypass line's write above (it keeps the full input) and before the bypass mix below (the mix
@@ -1442,6 +1506,7 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
                 if !ok {
                     status |= ST_THREW;
                 }
+                entry.states_taken.store(given, Ordering::Release);
                 r.in_slot().store(0, Ordering::Release);
             }
             if composite {

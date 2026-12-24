@@ -65,6 +65,20 @@ fn read(rig: &mut Rig, key: u64) -> Vec<u8> {
     }
 }
 
+/// The values the plugin's parameter list shows.
+fn shown(rig: &mut Rig, key: u64) -> Vec<f32> {
+    rig.send(Command::ParamList {
+        key,
+        slot: 0,
+        offset: 0,
+        count: 16,
+    });
+    match rig.wait(|e| matches!(e, Event::ParamList { key: k, .. } if *k == key)) {
+        Event::ParamList { params, .. } => params.iter().map(|p| p.value).collect(),
+        _ => unreachable!(),
+    }
+}
+
 /// The silent blocks each chain's slot 0 took, from `--counters`, at the end.
 fn idle_blocks(rig: Rig, counters: &std::path::Path, key: u64) -> u64 {
     drop(rig);
@@ -381,4 +395,159 @@ fn a_silent_chain_is_not_waited_for() {
     }
     assert!(best < Duration::from_millis(15), "{best:?}");
     assert_eq!(idle_blocks(rig, &counters, 1), 10);
+}
+
+/// A state put back on a plugin at rest (an undo, a preset) is the one it holds, also after a value that a silent block took
+/// before it, and also in a plugin that takes a new state only in its next block (the lab's `LATESET`; many synths do once
+/// they have run). Never played, parked, and after a Play; right after the value and with a read between. The block comes
+/// with the state, not with the next read, and the parameter list shows its values with the answer. Mutations
+/// `mutant_set_state_waits`, `mutant_state_at_rest_waits`, `mutant_state_shown_early`.
+#[test]
+fn a_state_put_back_at_rest_is_the_one_the_plugin_holds_and_shows() {
+    if lab_plugins::absent("a_state_put_back_at_rest_is_the_one_the_plugin_holds_and_shows") {
+        return;
+    }
+    let xml = vst3_ref(
+        &lab_plugins::dir().join("vst3/summoner-lab-synth.vst3"),
+        &lab_cid(2, 0x50, 0),
+        "Summoner Lab Synth",
+    );
+    let give = |rig: &mut Rig, state| {
+        rig.send(Command::SetState { key: 1, state });
+        rig.wait(|e| matches!(e, Event::StateApplied { key: 1, .. }));
+    };
+    for case in ["still", "parked", "played"] {
+        for read_between in [true, false] {
+            let what = format!("{case}, read between: {read_between}");
+            let (mut rig, counters) = rig(&format!("state-at-rest-{case}-{read_between}"));
+            let link = load_xml(&mut rig, 1, &xml);
+            give(&mut rig, vst3_state(0, 1, b"LATESET"));
+            let earlier = read(&mut rig, 1);
+            let shown = shown(&mut rig, 1);
+            if case == "played" {
+                let mut eng = Drive::new(noise(4_800), vec![instrument(&link)], B);
+                for _ in 0..8 {
+                    eng.block();
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            if case == "parked" {
+                rig.send(Command::Park { key: 1 });
+                rig.wait(|e| matches!(e, Event::Parked { key: 1 }));
+            }
+            // Longer than the host takes a song without blocks for a playing one.
+            std::thread::sleep(Duration::from_millis(300));
+            rig.send(Command::ParamSet {
+                key: 1,
+                slot: 0,
+                plugin_id: 0,
+                value: 0.5,
+            });
+            rig.wait(|e| matches!(e, Event::ParamSet { key: 1, .. }));
+            if read_between {
+                assert_ne!(read(&mut rig, 1), earlier, "{what}: the value is in it");
+            }
+            let Ok(summoner_proto::state_blob::Blob::Vst3 {
+                component: Some(component),
+                ..
+            }) = summoner_proto::state_blob::decode(&earlier)
+            else {
+                panic!("no component state");
+            };
+            give(&mut rig, vst3_state(0, 2, component));
+            assert_eq!(self::shown(&mut rig, 1), shown, "{what}: the values shown");
+            // The first state, the value read, the state put back: one silent block each, none for a read.
+            assert_eq!(read(&mut rig, 1), earlier, "{what}: the state put back");
+            assert_eq!(read(&mut rig, 1), earlier, "{what}: read again");
+            assert_eq!(
+                idle_blocks(rig, &counters, 1),
+                2 + u64::from(read_between),
+                "{what}: the silent blocks"
+            );
+        }
+    }
+}
+
+/// The same while the song plays: its next block takes the state, and the parameter list asked right
+/// after the set shows the state's values. Mutations `mutant_state_shown_early`, `mutant_list_before_the_state`.
+#[test]
+fn a_state_put_back_while_the_song_plays_is_shown() {
+    if lab_plugins::absent("a_state_put_back_while_the_song_plays_is_shown") {
+        return;
+    }
+    let xml = vst3_ref(
+        &lab_plugins::dir().join("vst3/summoner-lab-synth.vst3"),
+        &lab_cid(2, 0x50, 0),
+        "Summoner Lab Synth",
+    );
+    let (mut rig, _) = rig("state-while-playing");
+    let link = load_xml(&mut rig, 1, &xml);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|song| {
+        song.spawn(|| {
+            let mut eng = Drive::new(noise(480_000), vec![instrument(&link)], B);
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                eng.block();
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        });
+        // (Down also when an assertion fails, or the song would never end.)
+        struct Stop<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let _stop = Stop(&stop);
+        let give = |rig: &mut Rig, generation, state: &[u8]| {
+            rig.send(Command::SetState {
+                key: 1,
+                state: vst3_state(0, generation, state),
+            });
+            rig.wait(|e| matches!(e, Event::StateApplied { key: 1, .. }));
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        give(&mut rig, 1, b"LATESET");
+        let earlier = read(&mut rig, 1);
+        let first = shown(&mut rig, 1);
+        let Ok(summoner_proto::state_blob::Blob::Vst3 {
+            component: Some(component),
+            ..
+        }) = summoner_proto::state_blob::decode(&earlier)
+        else {
+            panic!("no component state");
+        };
+        // Several times: the list must not depend on when the host last looked at the plugin.
+        for generation in 2..12 {
+            rig.send(Command::ParamSet {
+                key: 1,
+                slot: 0,
+                plugin_id: 0,
+                value: 0.5,
+            });
+            rig.wait(|e| matches!(e, Event::ParamSet { key: 1, .. }));
+            assert_ne!(read(&mut rig, 1), earlier, "the value is in it");
+            give(&mut rig, generation, component);
+            assert_eq!(shown(&mut rig, 1), first, "the state's values are shown");
+            assert_eq!(read(&mut rig, 1), earlier, "and it is held");
+        }
+    });
+}
+
+/// The state is in the plugin when the set is answered, with no read to ask for it: the silent block came with it.
+/// Mutation `mutant_state_at_rest_waits`.
+#[test]
+fn a_state_given_at_rest_needs_no_read() {
+    if lab_plugins::absent("a_state_given_at_rest_needs_no_read") {
+        return;
+    }
+    let (mut rig, counters) = rig("state-needs-no-read");
+    let _link = load(&mut rig, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    rig.send(Command::SetState {
+        key: 1,
+        state: vst3_state(0, 1, b"LATESET"),
+    });
+    rig.wait(|e| matches!(e, Event::StateApplied { key: 1, .. }));
+    assert_eq!(idle_blocks(rig, &counters, 1), 1);
 }

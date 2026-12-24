@@ -107,6 +107,7 @@
 #include <chrono>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -415,7 +416,19 @@ public:
     uint32 PLUGIN_API getLatencySamples() SMTG_OVERRIDE { return core_->latency(); }
 #endif
 
+    // After the state "LATESET" a state given once a block has run waits for the next block, as in synths that take a new
+    // patch on their audio thread; until then the plugin plays and gives back the old one.
+    std::atomic<bool> late_{false}, ran_{false};
+    std::pair<std::mutex, std::vector<uint8_t>> nextState_;
+
     tresult PLUGIN_API process(ProcessData& data) SMTG_OVERRIDE {
+        ran_.store(true);
+        if (late_.load()) {
+            const std::lock_guard<std::mutex> hold(nextState_.first);
+            if (!nextState_.second.empty())
+                core_->setState(nextState_.second.data(), nextState_.second.size());
+            nextState_.second.clear();
+        }
 #if defined(SUMMONER_LAB_FIXTURE_FPCR)
         const uint64_t fpcr = labFpcr();  // first: the mode the host called process() under
         ++fpProcs_;
@@ -591,6 +604,15 @@ public:
         std::vector<uint8_t> bytes;
         if (state == nullptr || !readAll(state, bytes))
             return kResultFalse;
+        if (bytes.size() == 7 && std::memcmp(bytes.data(), "LATESET", 7) == 0) {
+            late_.store(true);
+            return kResultOk;
+        }
+        if (late_.load() && ran_.load()) {
+            const std::lock_guard<std::mutex> hold(nextState_.first);
+            nextState_.second = bytes;
+            return kResultOk;
+        }
 #if defined(SUMMONER_LAB_FIXTURE_EDITOR)
         if (bytes.size() > 2 && std::memcmp(bytes.data(), "UI", 2) == 0)
             return kResultOk;  // the controller's (setComponentState); the DSP core keeps its state
@@ -842,10 +864,23 @@ public:
     }
 
     // The component's chunk, as the controller learns it: the DSP core's state bytes; its parameters follow.
+    // "LATESET": as a controller that shows its processor's values, which are still the old ones when it is told of a
+    // state with the set; told of the same state again, it shows it.
+    bool late_ = false;
+    std::vector<uint8_t> told_;
+
     tresult PLUGIN_API setComponentState(IBStream* state) SMTG_OVERRIDE {
         std::vector<uint8_t> bytes;
         if (state == nullptr || !readAll(state, bytes))
             return kResultFalse;
+        if (bytes.size() == 7 && std::memcmp(bytes.data(), "LATESET", 7) == 0) {
+            late_ = true;
+            return kResultOk;
+        }
+        if (late_ && bytes != told_) {
+            told_ = bytes;
+            return kResultOk;
+        }
 #if defined(SUMMONER_LAB_FIXTURE_EDITOR)
         auto num = [&](size_t& i) {
             uint32_t n = 0;

@@ -1066,6 +1066,10 @@ int summoner_vst3_state_set(summoner_vst3_plugin* p, int32_t which, const uint8_
         }
         if (!p->controller)
             return SUMMONER_VST3_FAILED;
+        if (which == 2) {
+            p->controller->setComponentState(&s);
+            return SUMMONER_VST3_OK;
+        }
         return p->controller->setState(&s) == kResultOk ? SUMMONER_VST3_OK : SUMMONER_VST3_REFUSED;
     });
 }
