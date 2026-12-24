@@ -44,6 +44,28 @@ No block was late in any row.
 The live exchange also delays the sound by one block (two, if you ask for more safety). That is its real price: the
 callback sends a block and plays the answer to the one before, so it never waits for a plug-in.
 
+### Windows
+
+Intel Core i7-8750H (6 cores, 12 threads, a 2018 laptop), Windows 11, 48 kHz, 10 seconds a row, the median of five runs.
+
+| Chains | Block | Block period | Callback, median | Answered, 99 of 100 blocks (empty) | Answered (gain) | Part of the period |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 64 | 1,333 µs | 4 µs | 88 µs | 88 µs | 7 % |
+| 1 | 128 | 2,667 µs | 5 µs | 90 µs | 90 µs | 3 % |
+| 1 | 512 | 10,667 µs | 13 µs | 101 µs | 109 µs | 1 % |
+| 4 | 128 | 2,667 µs | 12 µs | 118 µs | 123 µs | 5 % |
+| 16 | 128 | 2,667 µs | 99 µs | 168 µs | 167 µs | 6 % |
+| 64 | 128 | 2,667 µs | 368 µs | 501 µs | 503 µs | 19 % |
+
+One chain block of 2,400,000 was late, in one run with 64 gain chains.
+
+| | Empty | Gain |
+|---|---:|---:|
+| Start of the host program until it answers | 30 ms | 30 ms |
+| Start until a chain can play | 33 ms | 39 ms |
+| Offline, 1 plug-in, blocks of 512 | | 380 times realtime |
+| Offline, 8 plug-ins in one chain | | 199 times realtime |
+
 ## Is an in-process mode needed?
 
 Not for these figures. With one chain the exchange leaves 96 % of a 64-frame block, and with 64 chains it leaves 88 % of a
