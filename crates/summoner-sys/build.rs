@@ -203,7 +203,7 @@ fn sdk_root(repo: &Path) -> String {
         .unwrap_or_else(|e| panic!("cannot run {}: {e}", script.display()));
     assert!(
         out.status.success(),
-        "{} refused the SDK (set SUMMONER_VST3_SDK_CACHE; tools/build-plugins.sh --fetch fetches it by pin): {}",
+        "{} refused the SDK (`cargo build-host` fetches it and builds; by hand: SUMMONER_VST3_SDK_CACHE and tools/fetch-vst3-subs.sh --superproject): {}",
         script.display(),
         String::from_utf8_lossy(&out.stderr)
     );
@@ -216,7 +216,7 @@ fn sdk_root(repo: &Path) -> String {
     match vst3_sdk::root(repo) {
         Ok(p) => p.display().to_string(),
         Err(e) => panic!(
-            "the VST3 SDK was refused (set SUMMONER_VST3_SDK_CACHE; tools/fetch-vst3-subs.sh --superproject in Git Bash): {e}"
+            "the VST3 SDK was refused (`cargo build-host` fetches it and builds; by hand: SUMMONER_VST3_SDK_CACHE and tools/fetch-vst3-subs.sh --superproject): {e}"
         ),
     }
 }

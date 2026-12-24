@@ -1126,6 +1126,13 @@ pub enum DownReason {
     PairMismatch,
 }
 
+/// Where the host program that fits this library comes from, for the two refusals of one that does not.
+const RIGHT_HOST: &str = concat!(
+    "The host program that fits is built from this library's own version (summoner ",
+    env!("CARGO_PKG_VERSION"),
+    ") or commit: `cargo build-host` in https://github.com/signalsandsorcery/summoner-plugin-host"
+);
+
 impl DownReason {
     /// The reason word of `event.pluginHostRestarted {reason}` (`crash|wedge`). A send stall is a wedged
     /// child (the bounds table). `protocol` and `incompatible` are names, beside `crash` and `wedge`, for
@@ -5077,7 +5084,7 @@ impl Supervisor {
         runecraft_rt::safe_eprintln!(
             "{stderr_tag}: INCOMPATIBLE plugin-host child (pid {}, incarnation {}): its hello{} says protocol {}, this \
              host speaks {} (the major must match); host {:?}. The child is killed and not respawned: every \
-             chain stays silent until plugin.restartHost or a reopen. No plugin is blamed.",
+             chain stays silent until plugin.restartHost or a reopen. No plugin is blamed. {RIGHT_HOST}",
             c.pid,
             c.incarnation,
             if error_reply { " (an error reply)" } else { "" },
@@ -5144,7 +5151,8 @@ impl Supervisor {
         runecraft_rt::safe_eprintln!(
             "{stderr_tag}: ENGINE-SIDE ERROR: mismatched host/child pair: the plugin-host child (pid {}, incarnation {}) \
              exited {EXIT_PAIR_MISMATCH} before its hello (it refused a hello with more descriptors than it takes). No \
-             plugin is blamed and it is not respawned: every chain stays silent until plugin.restartHost or a reopen.",
+             plugin is blamed and it is not respawned: every chain stays silent until plugin.restartHost or a reopen. \
+             {RIGHT_HOST}",
             c.pid,
             c.incarnation,
         );

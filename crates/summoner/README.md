@@ -22,6 +22,9 @@ channel it owns. Behind the `Bridge`, the supervisor's threads:
   exchange is [`summoner-rt`](../summoner-rt/README.md)'s);
 - read and write **plugin state**: `Command::GetState` and `Command::SetState` per slot, and `Command::SaveBurst`,
   which reads back only the slots whose state moved since the last save, inside a time budget and a byte budget;
+- after a respawn, load every slot with its **last known state**: the last one you set. A state you read becomes that one
+  only when you hand it back with `Command::KeepState`. Do that after every read that you store, or a plugin that crashes
+  comes back with the older sound;
 - list and set **parameters** (`Command::ParamList` in pages, `Command::ParamSet` by the plugin's own id), open and
   close **editor windows** (the host program owns them), park and unpark chains, and attach the host program's
   realtime threads to your audio workgroup;
@@ -152,7 +155,7 @@ cargo run -p summoner --example summoner_quickstart -- target/debug/summoner-hos
 |---|---|
 | `supervisor::Bridge` | `Bridge::start(config, events)`, `send`, `send_corr`, `shutdown` |
 | `supervisor::Config` | `Config::new(program, sample_rate, state_hasher)`, then its public fields: timeouts, backoff, log sink, clock |
-| `supervisor::Command` | what you ask for: `Load`, `Unload`, `GetState`, `SetState`, `SaveBurst`, `ParamList`, `ParamSet`, `EditorOpen`, `RestartHost`, ... |
+| `supervisor::Command` | what you ask for: `Load`, `Unload`, `GetState`, `KeepState`, `SetState`, `SaveBurst`, `ParamList`, `ParamSet`, `EditorOpen`, `RestartHost`, ... |
 | `supervisor::Event` | what happens: `ChildUp`, `ChainReady`, `ChainDown`, `StateRead`, `Burst`, `Quarantined`, `Exhausted`, ... |
 | `supervisor::ChainSpec` | a chain to load: geometry, role, slots |
 | `supervisor::DownReason` | why a chain went down |

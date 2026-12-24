@@ -42,10 +42,9 @@ Build it, then point the supervisor at it (`summoner::supervisor::Config::new(<p
 state_hasher)`):
 
 ```sh
-tools/build-plugins.sh --fetch            # the VST3 and Audio Unit SDKs by their pins, and the testkit's plugins
-cargo build -p summoner-host              # a development build
-tools/build-shipped.sh                    # the build you ship: no test hooks, path-remapped, release-loading
-target/debug/summoner-host --source-hash  # the hash of the sources this binary was built from
+cargo build-host                          # fetches the VST3 SDK by its pins, builds, prints where the program is
+tools/build-shipped.sh                    # macOS: the same build, signed with the hardened runtime, and checked
+target.noindex/host/summoner-host --source-hash  # the hash of the sources this binary was built from
 ```
 
 The flags the supervisor passes:
@@ -63,6 +62,9 @@ The `test-hooks` feature adds test-only flags and the test double ([`summoner-te
 It is opt-in (the crate has no default features): the repository's tests need it, so run them with
 `cargo test --workspace --features summoner-host/test-hooks`. A shipped build never has it (`tools/build-shipped.sh`
 builds with `--no-default-features --features release-loading`).
+
+To work on this crate itself, `tools/build-plugins.sh --fetch` also fetches the Audio Unit SDK and builds the testkit's
+plugins.
 
 Tests that need the testkit's plugins skip, with a `SKIPPED (no lab plugins)` line on stderr, until
 `tools/build-plugins.sh` has built them; with `SUMMONER_REQUIRE_LAB_PLUGINS=1` they fail instead.

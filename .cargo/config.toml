@@ -1,0 +1,8 @@
+[alias]
+# The host program in one command, on every system: fetches the VST3 SDK at its pinned commits, builds, and says where
+# the program is. See tools/build-host.
+build-host = "run --quiet --release --locked --package build-host --"
+
+[env]
+# Where `cargo build-host` puts the SDK, so every other build here finds it too. A variable that you set yourself wins.
+SUMMONER_VST3_SDK_CACHE = { value = "target.noindex/sdk-cache/vst3sdk", relative = true }

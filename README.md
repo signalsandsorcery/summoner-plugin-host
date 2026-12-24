@@ -45,6 +45,8 @@ Summoner handles:
 - **Failure handling.** Crashes, hangs and protocol faults are detected, reported as events, and recovered from:
   the helper process is respawned with backoff, chains are reloaded with their last known state, and a plugin that
   keeps crashing is quarantined.
+  The last known state is the last one your application set. When it reads a newer one (`GetState` or `SaveBurst`), it
+  gives it back with `Command::KeepState`; otherwise a respawned plugin starts with the older one.
 
 ## How it is used
 
@@ -144,20 +146,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The host program compiles against the VST3 SDK, which is not in this repository. Fetch it once, at the pinned commits,
-into a folder you name (in a Bash shell; Git Bash on Windows):
+The host program is one command in a clone of this repository, in any shell:
 
 ```sh
-export SUMMONER_VST3_SDK_CACHE="$PWD/target.noindex/sdk-cache/vst3sdk"
-tools/fetch-vst3-subs.sh --superproject
+cargo build-host                    # into target.noindex/host, or: cargo build-host --out <folder>
+cargo run -p summoner --example summoner_quickstart -- <the path it printed>
 ```
 
-The build reads the same variable, so keep it set. Then:
+It needs git and a C++ compiler. The program compiles against the VST3 SDK, which is not in this repository, so the
+command first fetches it, once, at the [pinned commits](VENDORED.md), and the build refuses any other. Then it builds the
+optimized program without the test hooks and prints where it is.
 
-```sh
-cargo build -p summoner-host
-cargo run -p summoner --example summoner_quickstart -- target/debug/summoner-host
-```
+Build it from the version or commit of the library that your application links. A program that speaks another protocol is
+refused, and the message says so.
 
 With no plugin named, the chain holds one empty slot, which passes its input through.
 
@@ -203,8 +204,8 @@ The library crates need no SDK:
 cargo test -p summoner-proto -p summoner-plugin -p summoner-rt -p summoner -p summoner-scan -p summoner-testkit
 ```
 
-`cargo test --workspace` also builds the crates that call the VST3 SDK, so it stops in `summoner-sys` until the SDK is
-fetched and `SUMMONER_VST3_SDK_CACHE` is set, as [above](#how-it-is-used). The tests that load the repository's own plug-in
+`cargo test --workspace` also builds the crates that call the VST3 SDK, so it stops in `summoner-sys` until
+`cargo build-host` has fetched the SDK, as [above](#how-it-is-used). The tests that load the repository's own plug-in
 fixtures need those built too, with CMake and Ninja: `tools/build-plugins.sh --fetch`, which on macOS also needs
 `SUMMONER_AU_SDK_CACHE`. The [workflow](.github/workflows/ci.yml) shows every command.
 

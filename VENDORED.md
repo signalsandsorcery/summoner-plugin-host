@@ -20,9 +20,9 @@ The VST3 SDK's submodules, fetched each as its own repository at the commit the 
 
 The other submodules (`vstgui4`, `cmake`, `doc`, `tutorials`) are never fetched.
 
-**How.** `tools/build-plugins.sh --fetch` (and `tools/fetch-vst3-subs.sh --superproject`, `tools/fetch-au-sdk.sh`)
-fetch each tree with `git fetch --depth 1` of the pinned commit into the caches named by `SUMMONER_VST3_SDK_CACHE` and
-`SUMMONER_AU_SDK_CACHE`, with hooks off, no submodule recursion and no `file://` transport. `tools/vst3-sdk.sh` and
+**How.** `cargo build-host` (`tools/build-host`, the VST3 SDK only) and `tools/build-plugins.sh --fetch` (with
+`tools/fetch-vst3-subs.sh --superproject` and `tools/fetch-au-sdk.sh`) fetch each tree with `git fetch --depth 1` of the
+pinned commit into the caches named by `SUMMONER_VST3_SDK_CACHE` and `SUMMONER_AU_SDK_CACHE`, with hooks off, no submodule recursion and no `file://` transport. `tools/vst3-sdk.sh` and
 `tools/au-sdk.sh` (and, on Windows, `crates/summoner-sys/build_support/vst3_sdk.rs`) refuse any tree whose `HEAD` is not its
 pin or whose licence file is not the pinned sha256, and refuse a pins file (`testkit/plugins/vst3-sdk.pins`) that does
 not pin the four VST3 trees once each. Nothing in a fetched tree is executed: neither SDK's own build files are run,

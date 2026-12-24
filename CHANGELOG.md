@@ -6,6 +6,9 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Added
 
+- `cargo build-host`: the host program in one command, in any shell. It fetches the VST3 SDK at the pinned commits, builds the
+  optimized program without the test hooks, and prints where it is. When the library refuses a host program that does not
+  fit it, the message now says where the right one comes from.
 - `ControlCounters::state_polls_unanswered`: how many save bursts ended without the host program telling which slots
   moved. The burst's `stale` list then holds only what was known before, and any slot may hold a newer state.
 - `summoner_web::WebPluginSource::WebInstrument` and `LoadResolution::InBrowserInstrument`: an instrument built against
