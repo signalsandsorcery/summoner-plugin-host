@@ -1,6 +1,6 @@
 [package]
 name = "summoner"
-description = "The plugin host's supervisor: spawn with the control channel and the mach route, the reader and reaper threads, the chain catalogue and generations, the save burst, respawn, quarantine, the wedge detector, the adaptive depth, the injectable clock; safe code only"
+description = "Runs VST3 and Audio Unit plug-ins in a separate process, so that a crash there does not take your program down; the host program itself is built from the repository"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
