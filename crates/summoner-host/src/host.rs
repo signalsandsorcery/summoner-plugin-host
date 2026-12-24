@@ -355,7 +355,8 @@ fn mouse_down(sh: &Shared, ui: &Ui) -> bool {
 /// - with the processor taken: the cycle ([`summoner_proc::Dsp::reactivate`], the SDK's), the give-back, then
 ///   `slot.reactivated` (the counts since the last one), before the latency check's `latency.changed`.
 ///
-/// The chain thread never waits on any of it; the slot passes its bypass signal through while its processor is out.
+/// A live chain's thread never waits on any of it; the slot passes its bypass signal through while its processor is out.
+/// A render set's thread stands aside between two blocks and waits: nothing is passed through.
 /// Returns whether a cycle ran (the latency may have moved).
 fn reactivation(
     sh: &Shared,
@@ -413,7 +414,8 @@ fn reactivation(
                         c.key
                     );
                     *pend = Some(PendingTake {
-                        forced: cell.state() == handover::OUT,
+                        // (A render set's own thread stands aside: that is no forced take.)
+                        forced: force.is_some() && cell.state() == handover::OUT,
                         ..pt
                     });
                     return false;

@@ -1331,27 +1331,41 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
             // pass through never depends on the machine's load.
             if c.render {
                 let waits = std::cell::Cell::new(false);
-                let settled = cell.settle_in_render(
-                    // In the order the message thread moves a request on: the plugin's own flag, the poll that takes
-                    // it, the slot's flag. Read the other way round, a request could slip past. Mutation
-                    // `mutant_render_deaf_until_the_poll`: the slot's flag alone.
-                    || {
-                        let asked = (!cfg!(mutant_render_deaf_until_the_poll)
-                            && plugin.notice_waiting())
-                            || entry.restart_pending.load(Ordering::SeqCst);
-                        if asked || cell.state() == handover::OUT {
-                            c.render_asks.store(true, Ordering::Release);
-                            if !waits.replace(true) {
-                                RENDER_WAITS.fetch_add(1, Ordering::Relaxed);
+                let begun = Instant::now();
+                let settle = || {
+                    cell.settle_in_render(
+                        // In the order the message thread moves a request on: the plugin's own flag, the poll that takes
+                        // it, the slot's flag. Read the other way round, a request could slip past. Mutation
+                        // `mutant_render_deaf_until_the_poll`: the slot's flag alone.
+                        || {
+                            let asked = (!cfg!(mutant_render_deaf_until_the_poll)
+                                && plugin.notice_waiting())
+                                || entry.restart_pending.load(Ordering::SeqCst);
+                            if asked || cell.state() == handover::OUT {
+                                c.render_asks.store(true, Ordering::Release);
+                                if !waits.replace(true) {
+                                    RENDER_WAITS.fetch_add(1, Ordering::Relaxed);
+                                }
                             }
-                        }
-                        // A look that runs now is waited for, but needs no asking.
-                        asked
-                            || (!cfg!(mutant_render_deaf_until_the_poll)
-                                && entry.polling.load(Ordering::SeqCst))
-                    },
-                    render_settle(),
-                );
+                            // A look that runs now is waited for, but needs no asking.
+                            asked
+                                || (!cfg!(mutant_render_deaf_until_the_poll)
+                                    && entry.polling.load(Ordering::SeqCst))
+                        },
+                        render_settle().saturating_sub(begun.elapsed()),
+                    )
+                };
+                let mut settled = settle();
+                // The change is announced and no block is under way: this thread stands aside at once and waits for the
+                // plugin to come back, so the song goes on with its next frame, without a fade and without a block that
+                // passes the plugin by. Mutation `mutant_render_fades_through_a_change`: the live chain's way.
+                if settled
+                    && cell.state() == handover::DRAINING
+                    && !cfg!(mutant_render_fades_through_a_change)
+                    && cell.force().is_ok()
+                {
+                    settled = settle();
+                }
                 if !settled {
                     entry.unsettled.store(true, Ordering::SeqCst);
                 }
