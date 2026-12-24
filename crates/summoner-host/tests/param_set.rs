@@ -803,3 +803,92 @@ fn a_state_replaces_the_values_no_block_has_taken() {
         "a value set after the state"
     );
 }
+
+/// A plugin that announces its values on its own (the lab's `SPEAK`: parameters 0 and 1; Surge XT Effects does when it is
+/// loaded), and a value set for one of them before any block. The later word on each parameter is the one the state holds,
+/// in both orders, and the announced value of the other parameter arrives in both.
+/// Mutation `mutant_older_edit_wins`: the announced value follows the one set, which is lost.
+#[test]
+fn the_later_of_an_edit_and_a_set_value_wins() {
+    if lab_plugins::absent("the_later_of_an_edit_and_a_set_value_wins") {
+        return;
+    }
+    for spoke_first in [true, false] {
+        let (bridge, rx, _link, mut seen) = receipt_rig_with(&[], &[]);
+        set_component(&bridge, &rx, &mut seen, 1, b"SPEAK");
+        if spoke_first {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        set_half(&bridge, &rx, &mut seen);
+        if !spoke_first {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let (sequence, values) = proof_and_values(&bridge, &rx, &mut seen);
+        let want = if spoke_first {
+            (Some(1), (0.5, 0.75))
+        } else {
+            // Not confirmed: the value set is not the one the plugin has.
+            (None, (1.0, 0.75))
+        };
+        assert_eq!((sequence, values), want, "spoke first: {spoke_first}");
+    }
+}
+
+/// Parameter 0 set to a half.
+fn set_half(
+    bridge: &summoner::supervisor::Bridge,
+    rx: &std::sync::mpsc::Receiver<Event>,
+    seen: &mut Vec<Event>,
+) {
+    bridge
+        .send(Command::ParamSetCorrelated {
+            key: KEY,
+            slot: 0,
+            plugin_id: 0,
+            value: 0.5,
+            request_id: 4,
+        })
+        .unwrap();
+    wait_for(rx, seen, |event| {
+        matches!(event, Event::ParamSetCorrelated { request_id: 4, .. })
+    });
+}
+
+/// The edits the next state read confirms, and the state's (gain, release).
+fn proof_and_values(
+    bridge: &summoner::supervisor::Bridge,
+    rx: &std::sync::mpsc::Receiver<Event>,
+    seen: &mut Vec<Event>,
+) -> (Option<u64>, (f32, f32)) {
+    bridge.send(Command::save_burst(1, vec![(KEY, 0)])).unwrap();
+    let Event::Burst { mut fresh, .. } = wait_for(rx, seen, |event| {
+        matches!(event, Event::Burst { token: 1, .. })
+    }) else {
+        unreachable!()
+    };
+    (
+        fresh.remove(0).applied_param_edit_seq,
+        component_now(bridge, rx, seen, 2).1,
+    )
+}
+
+/// A plugin that answers a value with an edit of another of its parameters (the lab's `ECHO`): the block that takes both
+/// confirms the value, so a save knows the state holds it. One that answers with an edit of the same parameter (`REFUSE`)
+/// has not taken the value, and it is never confirmed.
+/// Mutations `mutant_any_edit_unconfirms`, `mutant_every_value_confirmed`.
+#[test]
+fn a_value_is_confirmed_beside_another_edit_and_not_when_refused() {
+    if lab_plugins::absent("a_value_is_confirmed_beside_another_edit_and_not_when_refused") {
+        return;
+    }
+    for (answer, want) in [
+        (&b"ECHO"[..], (Some(1), (0.5, 0.5))),
+        (b"REFUSE", (None, (1.0, 0.05))),
+    ] {
+        let (bridge, rx, _link, mut seen) = receipt_rig_with(&[], &[]);
+        set_component(&bridge, &rx, &mut seen, 1, answer);
+        set_half(&bridge, &rx, &mut seen);
+        let got = proof_and_values(&bridge, &rx, &mut seen);
+        assert_eq!(got, want, "{}", String::from_utf8_lossy(answer));
+    }
+}

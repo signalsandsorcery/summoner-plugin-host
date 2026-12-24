@@ -154,6 +154,10 @@ int summoner_vst3_editor_user_resize(void* ctx, int phase, double* w, double* h)
 int summoner_vst3_editor_close(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 /* Nonzero while an edit waits for the next block (take_edit would give one). Any thread, no lock. */
 int summoner_vst3_plugin_edit_waiting(const summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+// The edits queued for the processor so far, and those of them taken (both wrap). An edit is older than a moment when
+// edits_taken, asked right after its take_edit, is not past the edits_queued of that moment. Any thread, no lock.
+uint32_t summoner_vst3_plugin_edits_queued(const summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+uint32_t summoner_vst3_plugin_edits_taken(const summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 int summoner_vst3_plugin_take_edit(summoner_vst3_plugin* p, uint32_t* id, double* value) SUMMONER_NOEXCEPT;
 int32_t summoner_vst3_param_count(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 int summoner_vst3_param_get(summoner_vst3_plugin* p, int32_t index, summoner_vst3_param* out) SUMMONER_NOEXCEPT;
@@ -166,7 +170,8 @@ int summoner_vst3_controller_get_param(summoner_vst3_plugin* p, uint32_t id, dou
 // IMidiMapping: the parameter a MIDI controller (0-127, 128 aftertouch, 129 pitch bend) maps to.
 int summoner_vst3_midi_mapping(summoner_vst3_plugin* p, int16_t channel, int16_t cc, uint32_t* id) SUMMONER_NOEXCEPT;
 // Chunks: which 0 = component (IComponent::getState / setState, then IEditController::setComponentState),
-// which 1 = controller (IEditController::getState / setState). get: *data is malloc'd, freed by summoner_vst3_free.
+// which 1 = controller (IEditController::getState / setState), which 2 (set only) = the component's chunk told to the
+// controller alone (IEditController::setComponentState). get: *data is malloc'd, freed by summoner_vst3_free.
 int summoner_vst3_state_get(summoner_vst3_plugin* p, int32_t which, uint8_t** data, size_t* len) SUMMONER_NOEXCEPT;
 int summoner_vst3_state_set(summoner_vst3_plugin* p, int32_t which, const uint8_t* data, size_t len) SUMMONER_NOEXCEPT;
 void summoner_vst3_free(void* data) SUMMONER_NOEXCEPT;

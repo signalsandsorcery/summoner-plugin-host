@@ -119,6 +119,8 @@ struct Pending {
     /// For the controller (`setParamNormalized`, message thread: [`Vst3Plugin::flush_controller`]): a value
     /// set off the message thread is cached until then.
     ctl_dirty: AtomicBool,
+    /// The controller's edits queued when the host set `value` ([`Instance::edits_queued`]): those are older than it.
+    after_edits: AtomicU32,
     receipt: param_receipts::Parameter,
 }
 
@@ -326,6 +328,7 @@ fn load_why(d: &desc::Description, ch_in: u32, ch_out: u32) -> Result<Vst3Plugin
             value: AtomicU64::new(0),
             dirty: AtomicU8::new(CLEAN),
             ctl_dirty: AtomicBool::new(false),
+            after_edits: AtomicU32::new(0),
             receipt: param_receipts::Parameter::default(),
         })
         .collect();
@@ -443,7 +446,12 @@ impl Vst3Plugin {
         };
         let sequence = {
             let inst = self.0.inst.lock().unwrap();
-            let queue = || self.queue(index as u32, value, FROM_HOST);
+            let queue = || {
+                self.0.pending[index]
+                    .after_edits
+                    .store(inst.edits_queued(), Ordering::Relaxed);
+                self.queue(index as u32, value, FROM_HOST)
+            };
             let sequence = if track_receipt {
                 self.0
                     .receipts
@@ -561,6 +569,24 @@ impl Plugin for Vst3Plugin {
         value: f32,
     ) -> Result<(f32, Option<u64>), summoner_proc::Error> {
         self.set_host_parameter(plugin_id, value, true)
+    }
+
+    /// The component's chunk as it is now, told to the controller again (`setComponentState`): the values it shows are those
+    /// of the state the processor took. Mutation `mutant_state_shown_early`: the controller keeps what it was told with the
+    /// state.
+    fn state_taken(&self) -> bool {
+        if cfg!(mutant_state_shown_early) {
+            return true;
+        }
+        if self.host_set_pending() || self.edits_waiting() {
+            return false;
+        }
+        let inst = self.0.inst.lock().unwrap();
+        self.flush_controller(&inst);
+        if let Ok(now) = inst.state(0) {
+            let _ = inst.set_state(2, &now);
+        }
+        true
     }
 
     fn host_set_pending(&self) -> bool {
@@ -798,6 +824,7 @@ impl Plugin for Vst3Plugin {
             notes: summoner_proc::RtVec::new(MAX_NOTES, Note::default()),
             edits: summoner_proc::RtVec::new(MAX_EDITS, (0, 0.0)),
             accepted_points: summoner_proc::RtVec::new(i.params.len(), (0, 0)),
+            host_marks: summoner_proc::RtVec::new(i.params.len(), (0, 0)),
         };
         Box::new(dsp)
     }
@@ -819,6 +846,8 @@ struct Vst3Dsp {
     edits: summoner_proc::RtVec<(u32, f64)>,
     /// Parameter index and accepted sequence, for points actually enqueued this block.
     accepted_points: summoner_proc::RtVec<(u32, u32)>,
+    /// This block's values from the host: the parameter's id, and the edits older than the value ([`Pending::after_edits`]).
+    host_marks: summoner_proc::RtVec<(u32, u32)>,
 }
 
 impl Vst3Dsp {
@@ -885,10 +914,17 @@ impl Dsp for Vst3Dsp {
         let inner = self.inner.clone();
         let delivery = inner.receipts.block();
         self.accepted_points.clear();
+        self.host_marks.clear();
         for (index, (p, param)) in inner.pending.iter().zip(&inner.params).enumerate() {
             if let Some(info) = param.info.as_ref().filter(|_| param.valid)
-                && p.dirty.swap(CLEAN, Ordering::Acquire) != CLEAN
+                && let from = p.dirty.swap(CLEAN, Ordering::Acquire)
+                && from != CLEAN
             {
+                if from == FROM_HOST {
+                    let _ = self
+                        .host_marks
+                        .push((info.id, p.after_edits.load(Ordering::Relaxed)));
+                }
                 let value = f64::from_bits(p.value.load(Ordering::Relaxed));
                 let admitted = self.points.push(Point {
                     id: info.id,
@@ -903,7 +939,6 @@ impl Dsp for Vst3Dsp {
                 }
             }
         }
-        let host_points = self.points.len();
         for m in b.midi {
             self.midi(m.offset as i32, m.byte(0), m.byte(1), m.byte(2));
         }
@@ -916,6 +951,17 @@ impl Dsp for Vst3Dsp {
                     break;
                 };
                 if inner.edit_ids.binary_search(&id).is_err() {
+                    continue;
+                }
+                // An edit made before the host set the same parameter (a plugin that announces its values when it is
+                // loaded) is older than that value, and must not follow it. Mutation `mutant_older_edit_wins`: it does.
+                let place = processor.edits_taken();
+                if self
+                    .host_marks
+                    .iter()
+                    .any(|&(i, mark)| i == id && mark.wrapping_sub(place) as i32 >= 0)
+                    && !cfg!(mutant_older_edit_wins)
+                {
                     continue;
                 }
                 match self.edits.iter_mut().find(|(i, _)| *i == id) {
@@ -1014,12 +1060,21 @@ impl Dsp for Vst3Dsp {
             transport: &transport,
         });
         if let Some(delivery) = delivery {
-            // Other points may supersede host values at the same offset.
             if r.is_err() {
                 delivery.invalidate(inner.pending.iter().map(|p| &p.receipt));
-            } else if self.points.len() == host_points && delivery.stable() {
+            } else if delivery.stable() {
                 for &(index, sequence) in self.accepted_points.iter() {
-                    inner.pending[index as usize].receipt.delivered(sequence);
+                    // Another point of the same parameter (an edit of the window, a controller of the song) supersedes
+                    // the host's value; one of another parameter does not (a plugin that answers a value with an edit
+                    // of its own). Mutations `mutant_any_edit_unconfirms`: any other point does;
+                    // `mutant_every_value_confirmed`: none does.
+                    let id = inner.params[index as usize].info.as_ref().map(|i| i.id);
+                    let first = self.points.partition_point(|p| Some(p.id) < id);
+                    let alone = self.points.get(first + 1).is_none_or(|p| Some(p.id) != id)
+                        || cfg!(mutant_every_value_confirmed);
+                    if alone && !(cfg!(mutant_any_edit_unconfirms) && !self.edits.is_empty()) {
+                        inner.pending[index as usize].receipt.delivered(sequence);
+                    }
                 }
                 // A state set racing these stores: re-checked after them, and this block's deliveries voided if the
                 // component was replaced meanwhile (only theirs); an edit of another parameter meanwhile leaves them.

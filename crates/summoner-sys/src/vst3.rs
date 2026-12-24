@@ -243,6 +243,8 @@ unsafe extern "C" {
         h: *mut f64,
     ) -> i32;
     fn summoner_vst3_editor_close(p: *mut RawPlugin) -> i32;
+    fn summoner_vst3_plugin_edits_queued(p: *const RawPlugin) -> u32;
+    fn summoner_vst3_plugin_edits_taken(p: *const RawPlugin) -> u32;
     fn summoner_vst3_plugin_take_edit(p: *mut RawPlugin, id: *mut u32, value: *mut f64) -> i32;
     fn summoner_vst3_param_count(p: *mut RawPlugin) -> i32;
     fn summoner_vst3_param_get(p: *mut RawPlugin, index: i32, out: *mut RawParam) -> i32;
@@ -861,7 +863,8 @@ impl Instance {
         Ok(v)
     }
 
-    /// Sets the component chunk (`which` 0, then the controller's component state) or the controller chunk (1).
+    /// Sets the component chunk (`which` 0, then the controller's component state) or the controller chunk (1); 2 tells the
+    /// controller alone what the component's chunk is.
     pub fn set_state(&self, which: i32, bytes: &[u8]) -> Result<(), Error> {
         // SAFETY: `raw` is live; `bytes` outlives the call and the shim only reads it.
         check(unsafe {
@@ -870,7 +873,23 @@ impl Instance {
     }
 }
 
+impl Instance {
+    /// How many edits the plugin's controller has queued for the processor so far (it wraps): the mark that tells an edit
+    /// made before now from a later one ([`Processor::edits_taken`]).
+    pub fn edits_queued(&self) -> u32 {
+        // SAFETY: `raw` is live; an atomic read.
+        unsafe { summoner_vst3_plugin_edits_queued(self.raw.ptr.as_ptr()) }
+    }
+}
+
 impl Processor {
+    /// How many of the queued edits were taken (it wraps): right after [`Processor::take_edit`], the place of the edit it
+    /// gave. An edit is older than an [`Instance::edits_queued`] mark when its place is not past the mark.
+    pub fn edits_taken(&self) -> u32 {
+        // SAFETY: the plugin is live (this handle exists); an atomic read.
+        unsafe { summoner_vst3_plugin_edits_taken(self.raw.ptr.as_ptr()) }
+    }
+
     /// The oldest `performEdit` not yet taken (its id, and its value rounded to `f32`), or `None`. The chain thread's
     /// lock-free pop of the shim's ring; never blocks, never allocates.
     pub fn take_edit(&mut self) -> Option<(u32, f64)> {

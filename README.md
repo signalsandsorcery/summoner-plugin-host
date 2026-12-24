@@ -35,6 +35,8 @@ Summoner handles:
   or allocates.
 - **State.** Plugin state can be read and written as versioned, framed blobs. When your application saves, only the
   slots whose state changed are read back, inside a bounded time and byte budget.
+  A state set while nothing plays gets one short silent block, because some plugins take a state only in a block. A
+  plugin that needs two or more blocks for it still gives back the state before it until your application plays.
 - **Parameters.** Parameter lists are read in pages, and single parameters can be set by the plugin's own id.
 - **Editors.** Plugin editor windows open and close in the helper process, which owns them.
 - **Offline render.** A chain can run in a render mode with a synchronous, one-block-at-a-time exchange, so offline

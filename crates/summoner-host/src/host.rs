@@ -265,6 +265,7 @@ fn poll_plugins(sh: &Shared, mouse_down: bool) -> bool {
                 s.child_gen.fetch_add(1, Ordering::SeqCst);
             }
             values_taken(s, p.as_ref());
+            c.tell_states_taken(s);
             look_at_hand(s, p.as_ref(), edits, mouse_down);
             s.polling.store(true, Ordering::SeqCst);
             match p.poll() {
@@ -1183,6 +1184,7 @@ fn run_guards(sh: &Shared, ui: &mut Ui) {
             &mut || sh.status(OP_SET_STATE, k.0, k.1, &s.name),
         );
         if r.ran {
+            c.state_given(k.1 as usize);
             s.child_gen.fetch_add(1, Ordering::SeqCst);
             sh.clear_status();
             check_latency(sh, &c);
@@ -1438,6 +1440,9 @@ fn load(
             polling: AtomicBool::new(false),
             unsettled: AtomicBool::new(false),
             host_set_waiting: AtomicBool::new(false),
+            states_set: AtomicU64::new(0),
+            states_taken: AtomicU64::new(0),
+            states_told: AtomicU64::new(0),
             unapplied: crate::chain::RateLimit::default(),
             pending: Mutex::new(None),
             render_failure: Mutex::new(None),
@@ -2048,6 +2053,8 @@ fn set_state(sh: &Shared, m: codec::StateSet, blob: &[u8]) {
             sh.empty_sets.fetch_add(1, Ordering::Relaxed);
         }
         if r.ran {
+            // The plugin has it before the answer, also at rest.
+            c.state_given(i);
             child_generation = Some(s.child_gen.fetch_add(1, Ordering::SeqCst) + 1);
             sh.clear_status();
             check_latency(sh, &c);
@@ -2235,7 +2242,10 @@ fn editor_close(sh: &Shared, ui: &mut Ui, m: codec::EditorRef) {
 }
 
 fn param_list(sh: &Shared, id: u64, m: codec::ParamList) {
-    let plugin = slot_of(sh, m.chain_key, m.slot).and_then(|(c, i)| c.slots[i].plugin.clone());
+    let plugin = slot_of(sh, m.chain_key, m.slot).and_then(|(c, i)| {
+        c.settle_state(i);
+        c.slots[i].plugin.clone()
+    });
     let total = plugin.as_ref().map_or(0, |p| p.param_count());
     let end = (u64::from(m.offset) + u64::from(m.count.min(256))).min(u64::from(total)) as u32;
     // Protocol 3.7: every entry with its 3.7 fields, names cut at 1024 characters, the page within

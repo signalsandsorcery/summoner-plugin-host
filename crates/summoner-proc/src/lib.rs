@@ -393,6 +393,12 @@ pub trait Plugin: Send + Sync {
     fn host_set_pending(&self) -> bool {
         false
     }
+    /// A block has run since the plugin was given a state. A plugin that takes a state only in a block told its parameters'
+    /// values too early, and is asked for them again here. `false`: not now (a newer value waits for a block), ask again.
+    /// Message thread.
+    fn state_taken(&self) -> bool {
+        true
+    }
     /// The message thread's periodic look at what the plugin raised on its own (a VST3 `restartComponent`, say).
     /// Never called on the chain thread.
     fn poll(&self) -> Notice {

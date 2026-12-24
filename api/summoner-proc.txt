@@ -213,6 +213,7 @@ pub fn summoner_proc::Plugin::set_param(&self, index: u32, value: f32)
 pub fn summoner_proc::Plugin::set_state(&self, blob: &[u8]) -> core::result::Result<(), summoner_proc::Error>
 pub fn summoner_proc::Plugin::set_state_chunks(&self, first: core::option::Option<&[u8]>, second: core::option::Option<&[u8]>) -> summoner_proc::SetOutcome {provided}
 pub fn summoner_proc::Plugin::state_kind(&self) -> summoner_proc::StateKind {provided}
+pub fn summoner_proc::Plugin::state_taken(&self) -> bool {provided}
 pub fn summoner_proc::RtVec::capacity(&self) -> usize
 pub fn summoner_proc::RtVec::clear(&mut self)
 pub fn summoner_proc::RtVec::new(cap: usize, fill: T) -> summoner_proc::RtVec<T>
