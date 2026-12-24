@@ -1645,7 +1645,7 @@ fn rebuild(sh: &Shared, key: u64, c: &ChainArc) {
             s.plugin
                 .as_ref()
                 .filter(|_| effect)
-                .map(|pl| handover::DelayLine::new(nbuf, pl.latency() as usize, mf)),
+                .map(|pl| crate::chain::warm_line(nbuf, pl.latency() as usize, mf)),
         );
         *s.pending.lock().unwrap() = None;
         *s.render_failure.lock().unwrap() = None;

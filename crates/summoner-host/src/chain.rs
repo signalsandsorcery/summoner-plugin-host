@@ -2410,3 +2410,89 @@ mod tap_tests {
         }
     }
 }
+
+/// A slot's bypass delay line, silent, with one lap of silence written through it (message thread). A fresh line's pages
+/// exist only from their first write, and the chain thread writes the line in every block, bypassed or not: without this
+/// its first lap (a third of a second and more) brings a page fault every few blocks. Mutation `mutant_line_cold`: none.
+pub(crate) fn warm_line(channels: usize, latency: usize, max_frames: usize) -> handover::DelayLine {
+    let mut line = handover::DelayLine::new(channels, latency, max_frames);
+    if cfg!(mutant_line_cold) {
+        return line;
+    }
+    let step = max_frames.max(1);
+    let silence = vec![0.0f32; step];
+    let mut left = line.capacity() + step;
+    while left > 0 {
+        let n = left.min(step);
+        for c in 0..channels.max(1) {
+            line.write(c, &silence[..n]);
+        }
+        line.advance(n);
+        left -= n;
+    }
+    line
+}
+
+#[cfg(test)]
+mod first_lap_tests {
+    use super::{handover, warm_line};
+
+    /// The control: 4 MiB that nobody wrote yet fault on nearly every page. A mapping of its own, never a `Vec`: the
+    /// allocator hands out memory that another test wrote and gave back, and clears it itself, so its pages are there.
+    fn the_count_works() {
+        let mut fresh = runecraft_rt::os::LockedRegion::map(4 << 20).expect("4 MiB");
+        let pages = (fresh.mapped_len() / 16_384) as u64;
+        let n = runecraft_rt::os::faults_storing(fresh.as_f32_mut(), 0.0);
+        assert!(
+            n >= pages / 2,
+            "the control faulted only {n} of {pages} pages"
+        );
+    }
+
+    /// The first lap through a slot's delay line faults no page, and the line still gives silence first, then what went
+    /// in. (The bound: an eighth of the pages, for the faults of the tests beside it.)
+    #[test]
+    fn the_first_lap_of_a_delay_line_faults_no_page() {
+        let (latency, mf) = (1usize << 20, 512usize);
+        let pages = (2 * (latency + mf) * 4 / 16_384) as u64;
+        let x: Vec<f32> = (0..mf).map(|i| 1.0 + i as f32).collect();
+        let lap = |line: &mut handover::DelayLine| {
+            let before = runecraft_rt::os::minor_faults();
+            for _ in 0..(latency + mf).div_ceil(mf) {
+                line.write(0, &x);
+                line.write(1, &x);
+                line.advance(mf);
+            }
+            runecraft_rt::os::minor_faults() - before
+        };
+        the_count_works();
+        // Five lines, all kept meanwhile: the other tests of this program run beside this one and their faults add to the
+        // count, so the least of them counts.
+        let mut kept = Vec::new();
+        let mut warm = Vec::new();
+        for _ in 0..5 {
+            let mut line = warm_line(2, latency, mf);
+            warm.push(lap(&mut line));
+            kept.push(line);
+        }
+        assert!(
+            *warm.iter().min().unwrap() <= pages / 8,
+            "{warm:?} faults in {pages} pages"
+        );
+        // Silence first, then the input, `latency` frames late.
+        let latency = 1_000;
+        let mut line = warm_line(2, latency, mf);
+        let mut got = Vec::new();
+        for _ in 0..4 {
+            let mut y = vec![9.0f32; mf];
+            line.write(0, &x);
+            assert!(line.read(0, latency, &mut y));
+            line.advance(mf);
+            got.extend(y);
+        }
+        for (i, v) in got.iter().enumerate() {
+            let want = i.checked_sub(latency).map_or(0.0, |k| x[k % mf]);
+            assert_eq!(*v, want, "frame {i}");
+        }
+    }
+}
