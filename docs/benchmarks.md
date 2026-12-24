@@ -4,13 +4,14 @@ A plug-in in another process can't take your application down. This page says wh
 your machine.
 
 ```sh
-cargo build --release -p summoner-host
-cargo run --release -p summoner-host --example bench -- target/release/summoner-host
+cargo build-host
+cargo run --release -p summoner-host --example bench -- <the path it printed>
 ```
 
 The benchmark opens no audio device. It plays the audio callback's part itself, one block every block period, and prints
-one JSON object a line. [Its source](../crates/summoner-host/examples/bench.rs) explains each figure. Name a VST3 bundle
-and a class id to measure with a plug-in of yours.
+one JSON object a line. Its callback runs on an ordinary thread, without the audio priority that a device's callback has;
+the host program's chain threads do ask the system for it. [Its source](../crates/summoner-host/examples/bench.rs)
+explains each figure. Name a VST3 bundle and a class id to measure with a plug-in of yours.
 
 ## Figures
 

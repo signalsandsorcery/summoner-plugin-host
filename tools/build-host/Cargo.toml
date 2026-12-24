@@ -1,0 +1,13 @@
+[package]
+name = "build-host"
+description = "Builds Summoner's host program in one command: the VST3 SDK at its pinned commits, then the release build"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

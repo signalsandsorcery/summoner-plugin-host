@@ -21,6 +21,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "build-host"
+version = "0.4.3"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cc"
 version = "1.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
