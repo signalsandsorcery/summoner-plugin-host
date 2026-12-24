@@ -41,6 +41,9 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Fixed
 
+- Windows: a plug-in window that the system resizes with no drag of its frame (snapped to a half of the screen, stretched
+  to its height, by a window manager) now asks the plug-in and tells it, as a drag does. Before, the plug-in kept its
+  old size, with an empty area beside it or its edge cut off.
 - Windows: the system gives its audio priority to 32 threads of a process. A chain past them ran at the normal priority,
   where any busy program could hold it up; it now runs above ordinary programs. A parked chain gives its place back, and
   asks for one again before it is unparked. With 64 chains and every processor busy, two runs of five seconds

@@ -6,7 +6,9 @@
 //! - The close button only records the request ([`Editor::take_close`]): the window stays until the host has removed
 //!   the plugin's view and calls [`Editor::close`], the same ordered close as macOS.
 //! - A user resize asks the plugin first (the resize hook's phase 0 on `WM_SIZING`), then tells it (phase 1 on each
-//!   `WM_SIZE` of that move/size loop); a plugin's own resize goes through [`Editor::set_size_fn`].
+//!   `WM_SIZE`). The system resizes a window with no `WM_SIZING` too (snapped to a half of the screen, stretched to its
+//!   height, by a window manager): the plugin is asked then as well, and the window takes the size it allows. A plugin's
+//!   own resize goes through [`Editor::set_size_fn`].
 //! - Modal loops (the window move/size loop, a plugin's popup menu, a dialog) run their own message loop, so the
 //!   host's op loop waits while one runs, as on macOS: no op runs inside one (that would re-enter a plugin's code from
 //!   inside its own call), and the host's status record names the plugin while the wait lasts.
@@ -88,7 +90,12 @@ thread_local! {
 struct State {
     close_asked: Cell<bool>,
     took_input: Cell<bool>,
-    sizing: Cell<bool>,
+    /// The client size the plugin allowed for the frame the user drags (the last `WM_SIZING`).
+    asked: Cell<(i32, i32)>,
+    /// The host's own call sets the size: the plugin is told by the host, not from here.
+    by_host: Cell<bool>,
+    /// The client size last seen (a restored window's size is no new one).
+    size: Cell<(i32, i32)>,
     hook: Cell<Option<(ResizeHook, usize)>>,
     hand: RefCell<Option<Arc<Hand>>>,
 }
@@ -281,8 +288,11 @@ fn client_size(hwnd: HWND) -> Option<(f64, f64)> {
 fn set_client_size(hwnd: HWND, w: f64, h: f64) -> bool {
     let (fw, fh) = frame(hwnd);
     let (w, h) = (w.round() as i32, h.round() as i32);
-    // SAFETY: SetWindowPos on a window of this thread; size only.
-    unsafe {
+    if let Some(st) = state(hwnd) {
+        st.by_host.set(true);
+    }
+    // SAFETY: SetWindowPos on a window of this thread; size only. Its WM_SIZE is handled before it returns.
+    let done = unsafe {
         wm::SetWindowPos(
             hwnd,
             std::ptr::null_mut(),
@@ -292,7 +302,11 @@ fn set_client_size(hwnd: HWND, w: f64, h: f64) -> bool {
             h.max(1) + fh,
             wm::SWP_NOMOVE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE,
         ) != 0
+    };
+    if let Some(st) = state(hwnd) {
+        st.by_host.set(false);
     }
+    done
 }
 
 /// The window's set-size function, as a plugin's resize request reaches it: `window` is [`Window::handle`].
@@ -336,6 +350,7 @@ fn sizing(hwnd: HWND, st: &State, edge: u32, r: &mut RECT) {
     // w and h are this function's own doubles.
     let allowed = unsafe { hook(ctx as *mut c_void, 0, &mut w, &mut h) } != 0;
     let (w, h) = if allowed && w.is_finite() && h.is_finite() {
+        st.asked.set((w.round() as i32, h.round() as i32));
         (w.round() as i32 + fw, h.round() as i32 + fh)
     } else {
         // Not allowed: the frame keeps its current size.
@@ -359,6 +374,31 @@ fn sizing(hwnd: HWND, st: &State, edge: u32, r: &mut RECT) {
     } else {
         r.bottom = r.top + h;
     }
+}
+
+/// The window has a new client size that neither the host nor the plugin set: the plugin is told (phase 1). A size
+/// that is not the dragged frame's is one nobody has asked it about (phase 0), so it is asked first, and the window
+/// takes the size it allows. Mutation `mutant_editor_snap_untold`: only a dragged frame's sizes are told.
+fn resized(hwnd: HWND, st: &State, now: (i32, i32)) {
+    let Some((hook, ctx)) = st.hook.get() else {
+        return;
+    };
+    let (mut w, mut h) = (f64::from(now.0), f64::from(now.1));
+    if st.asked.get() != now {
+        if cfg!(mutant_editor_snap_untold) {
+            return;
+        }
+        // SAFETY: as in `sizing`: the host's hook and context; this function's own doubles.
+        let allowed = unsafe { hook(ctx as *mut c_void, 0, &mut w, &mut h) } != 0;
+        if !allowed || !w.is_finite() || !h.is_finite() {
+            return;
+        }
+        if (w.round() as i32, h.round() as i32) != now {
+            set_client_size(hwnd, w, h);
+        }
+    }
+    // SAFETY: as above.
+    unsafe { hook(ctx as *mut c_void, 1, &mut w, &mut h) };
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -399,16 +439,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             return 0;
         }
-        wm::WM_ENTERSIZEMOVE => {
-            if let Some(st) = state(hwnd) {
-                st.sizing.set(true);
-            }
-        }
-        wm::WM_EXITSIZEMOVE => {
-            if let Some(st) = state(hwnd) {
-                st.sizing.set(false);
-            }
-        }
         wm::WM_SIZING => {
             if let Some(st) = state(hwnd) {
                 // SAFETY: WM_SIZING's lParam is the dragged frame's RECT, writable for this message.
@@ -419,14 +449,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return 1;
         }
         wm::WM_SIZE => {
-            if let Some(st) = state(hwnd)
-                && st.sizing.get()
-                && let Some((hook, ctx)) = st.hook.get()
+            if wp as u32 != wm::SIZE_MINIMIZED
+                && let Some(st) = state(hwnd)
             {
-                let mut w = f64::from((lp & 0xFFFF) as u16);
-                let mut h = f64::from(((lp >> 16) & 0xFFFF) as u16);
-                // SAFETY: as in `sizing`: the host's hook and context; this function's own doubles.
-                unsafe { hook(ctx as *mut c_void, 1, &mut w, &mut h) };
+                let now = ((lp & 0xFFFF) as i32, ((lp >> 16) & 0xFFFF) as i32);
+                if st.size.replace(now) != now && !st.by_host.get() {
+                    resized(hwnd, st, now);
+                }
             }
         }
         _ => {}
@@ -615,7 +644,9 @@ impl Editor {
         let st = Box::into_raw(Box::new(State {
             close_asked: Cell::new(false),
             took_input: Cell::new(false),
-            sizing: Cell::new(false),
+            asked: Cell::new((0, 0)),
+            by_host: Cell::new(false),
+            size: Cell::new((0, 0)),
             hook: Cell::new(None),
             hand: RefCell::new(None),
         }));
@@ -1154,10 +1185,43 @@ mod tests {
             wm::SendMessageW(w.0, wm::WM_EXITSIZEMOVE, 0, 0);
         }
         assert!(TOLD.load(Ordering::SeqCst) >= 1);
-        // Outside a user resize the hook is not told.
+        // The host's own size is not told from here.
         let told = TOLD.load(Ordering::SeqCst);
         ed.set_size(&w, 400.0, 400.0).unwrap();
         assert_eq!(TOLD.load(Ordering::SeqCst), told);
+
+        // A size with no dragged frame (snapped): asked once, the window takes what is allowed (300 x 150), told once.
+        let asked = ASKED.load(Ordering::SeqCst);
+        // SAFETY: test: this test's window.
+        unsafe {
+            wm::SetWindowPos(
+                w.0,
+                std::ptr::null_mut(),
+                0,
+                0,
+                640 + fw,
+                900 + fh,
+                wm::SWP_NOZORDER | wm::SWP_NOACTIVATE,
+            );
+        }
+        assert_eq!(
+            (
+                ASKED.load(Ordering::SeqCst) - asked,
+                TOLD.load(Ordering::SeqCst) - told
+            ),
+            (1, 1)
+        );
+        assert_eq!(client_size(w.0), Some((300.0, 150.0)));
+        // Minimised and restored: the same size, so nothing is asked or told.
+        // SAFETY: as above.
+        unsafe {
+            wm::ShowWindow(w.0, wm::SW_SHOWMINNOACTIVE);
+            wm::ShowWindow(w.0, wm::SW_SHOWNOACTIVATE);
+        }
+        assert_eq!(
+            (ASKED.load(Ordering::SeqCst), TOLD.load(Ordering::SeqCst)),
+            (asked + 1, told + 1)
+        );
         ed.close(w).unwrap();
     }
 }
