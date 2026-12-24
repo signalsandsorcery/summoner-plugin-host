@@ -32,6 +32,12 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 - `summoner_proc::Plugin::gestures`: how many edits the plug-in's own window has begun and ended. Its default is none.
 - `summoner_rt::rt::ChainState::set_live_note`: one note beside the chain's event list, held until it is taken back,
   whether or not the clock runs. The event list owns its own keys: a key it holds is not struck twice.
+- Windows: a chain can wait on its region's own bell instead of one of the child page's 64 waiter slots (protocol 4.4,
+  `HelloReply::own_bell`, `HelloReply::takes_own_bell`). A `chain.load` without a `fanSlot` then carries three objects, and
+  the application rings the chain with its group: `summoner_rt::rt::ring_group_with`, for links whose `ChainLink::own_bell`
+  is set. `AudioCounters::own_bell_wakes` counts these wakes. So a host program can hold more than 64 live chains; each
+  one past the slots costs the ringing thread one more wake, about 2 microseconds. The supervisor of this repository does
+  not use it yet. macOS and Linux have no such slots and do not say it.
 
 ### Changed
 

@@ -782,6 +782,7 @@ pub const summoner_proto::codec::MAX_META: usize = _
 pub const summoner_proto::codec::MAX_NOTICE_BYTES: usize = 64
 pub const summoner_proto::codec::MAX_SCAN_DESCRIPTIONS: usize = 16_384
 pub const summoner_proto::codec::MAX_SLOT_NOTICES: usize = 8
+pub const summoner_proto::codec::OWN_BELL_PROTOCOL: u32 = _
 pub const summoner_proto::codec::PARAM_EDIT_RECEIPTS_PROTOCOL: u32 = _
 pub const summoner_proto::codec::SCAN_DESCRIPTIONS_BLOB: u32 = 1
 pub const summoner_proto::codec::StateGetReply::TOO_LARGE: &'static str = "tooLarge"
@@ -1059,6 +1060,7 @@ pub field summoner_proto::codec::HelloReply::formats: alloc::vec::Vec<alloc::str
 pub field summoner_proto::codec::HelloReply::hand_turns: bool
 pub field summoner_proto::codec::HelloReply::host: alloc::string::String
 pub field summoner_proto::codec::HelloReply::mach_slot0: bool
+pub field summoner_proto::codec::HelloReply::own_bell: bool
 pub field summoner_proto::codec::HelloReply::param_edit_receipts: bool
 pub field summoner_proto::codec::HelloReply::pid: u32
 pub field summoner_proto::codec::HelloReply::protocol: u32
@@ -1305,6 +1307,7 @@ pub fn summoner_proto::codec::Header::is_event(&self) -> bool
 pub fn summoner_proto::codec::Header::is_reply(&self) -> bool
 pub fn summoner_proto::codec::Hello::new(child_id: alloc::string::String, fds: u32) -> summoner_proto::codec::Hello
 pub fn summoner_proto::codec::HelloReply::confirms_param_edit_receipts(&self, requested: bool) -> bool
+pub fn summoner_proto::codec::HelloReply::takes_own_bell(&self) -> bool
 pub fn summoner_proto::codec::HelloReply::tells_hand_turns(&self) -> bool
 pub fn summoner_proto::codec::LatencyChanged::new(chain_key: u64, latency: u32) -> summoner_proto::codec::LatencyChanged
 pub fn summoner_proto::codec::Log::new(level: alloc::string::String, message: alloc::string::String) -> summoner_proto::codec::Log

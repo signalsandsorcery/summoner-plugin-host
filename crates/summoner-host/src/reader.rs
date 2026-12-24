@@ -57,6 +57,15 @@ pub(crate) const LOAD_OBJECTS: u32 = 1;
 /// chain's waiter event (its `fanSlot`). Another number is a mismatched pair.
 #[cfg(windows)]
 pub(crate) const LOAD_OBJECTS: u32 = 4;
+/// The objects of a Windows `chain.load` without a `fanSlot`: the region and its two doorbells' events. The chain waits
+/// on its own `seq` bell (4.4).
+const OWN_BELL_OBJECTS: u32 = 3;
+/// The newest protocol that this platform's child speaks: the own bell is Windows' alone.
+const NEWEST_PROTOCOL: u32 = if cfg!(windows) {
+    codec::OWN_BELL_PROTOCOL
+} else {
+    codec::HAND_TURNS_PROTOCOL
+};
 /// This platform's name in a pair-mismatch reason.
 const OS_NAME: &str = if cfg!(windows) { "Windows" } else { "unix" };
 
@@ -187,7 +196,7 @@ pub fn reader_thread(
                         msg.protocol = if m.param_edit_receipts {
                             wire::PROTOCOL
                                 .max(codec::PARAM_EDIT_RECEIPTS_PROTOCOL)
-                                .max(codec::HAND_TURNS_PROTOCOL)
+                                .max(NEWEST_PROTOCOL)
                         } else {
                             wire::PROTOCOL
                         };
@@ -199,6 +208,7 @@ pub fn reader_thread(
                         msg.unwired_bytes = unwired_bytes;
                         msg.finalize_render = true;
                         msg.hand_turns = summoner_sys::editor::COUNTS_HANDS;
+                        msg.own_bell = cfg!(windows) && m.param_edit_receipts;
                         msg.param_edit_receipts = m.param_edit_receipts;
                         sh.param_edit_receipts
                             .store(msg.param_edit_receipts, Ordering::Release);
@@ -227,11 +237,18 @@ pub fn reader_thread(
                         .is_ok_and(|v| v.get("instanceId").is_some());
                     let objs = take_fds(&mut fds, m.fds, "chain.load");
                     let n = objs.len();
+                    // Windows: a chain on its own bell carries no waiter event and names no slot; the two go together.
+                    let own_bell = cfg!(windows)
+                        && n == OWN_BELL_OBJECTS as usize
+                        && (m.fan_slot.is_none() || cfg!(mutant_own_bell_with_a_slot));
                     wire::reply(&w, k, id, &empty(), &[]);
                     // A mismatched pair: this load fails (`chain.loaded {ok: false}`, reason `pairMismatch`), every
                     // object closed; the child and its other chains go on. Mutation
                     // `mutant_load_extra_fd_accepted`: the region is mapped from the first, as before.
-                    if n != LOAD_OBJECTS as usize && !cfg!(mutant_load_extra_fd_accepted) {
+                    if n != LOAD_OBJECTS as usize
+                        && !own_bell
+                        && !cfg!(mutant_load_extra_fd_accepted)
+                    {
                         drop(objs);
                         post(Op::LoadRefused(
                             m.chain_key,
@@ -240,6 +257,7 @@ pub fn reader_thread(
                             ),
                         ));
                     } else if cfg!(windows)
+                        && !own_bell
                         && m.fan_slot.is_none()
                         && !cfg!(mutant_fan_slot_optional)
                     {

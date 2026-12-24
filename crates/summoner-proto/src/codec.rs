@@ -685,6 +685,10 @@ pub struct HelloReply {
     /// ([`GenEntry::turns`]). Absent reads false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hand_turns: bool,
+    /// *(protocol 4.4; additive)* Whether this child takes a `chain.load` whose chain waits on its region's own `seq`
+    /// bell and holds no waiter slot of the hubs (three objects, no `fanSlot`). A Windows child's; absent reads false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_bell: bool,
 }
 
 /// 4.2 negotiates optional processor receipts on the control channel without changing the shared region.
@@ -694,7 +698,18 @@ pub const PARAM_EDIT_RECEIPTS_PROTOCOL: u32 = (4 << 16) | 2;
 /// region is unchanged, an older host application ignores them, and an older child's absence reads as none.
 pub const HAND_TURNS_PROTOCOL: u32 = (4 << 16) | 3;
 
+/// 4.4 adds the live chain that waits on its region's own `seq` bell (Windows only): the shared region and the child
+/// page are unchanged, an older host application never loads one, and an older child's absence reads as none.
+pub const OWN_BELL_PROTOCOL: u32 = (4 << 16) | 4;
+
 impl HelloReply {
+    /// True when this child takes a chain that waits on its own bell, as a compatible 4.4 or later peer.
+    pub fn takes_own_bell(&self) -> bool {
+        self.own_bell
+            && self.protocol >> 16 == OWN_BELL_PROTOCOL >> 16
+            && (self.protocol & 0xffff) >= (OWN_BELL_PROTOCOL & 0xffff)
+    }
+
     /// True when this child tells the turns of a hand ([`GenEntry::turns`]), as a compatible 4.3 or later peer.
     pub fn tells_hand_turns(&self) -> bool {
         self.hand_turns
@@ -2831,6 +2846,15 @@ mod tests {
         assert_eq!(r.protocol >> 16, crate::layout::ABI_VERSION >> 16);
         r.protocol = 5 << 16 | 3;
         assert!(!r.tells_hand_turns());
+        // The own bell the same way, and an older line keeps its bytes.
+        assert!(!serde_json::to_string(&r).unwrap().contains("ownBell"));
+        r.own_bell = true;
+        r.protocol = HAND_TURNS_PROTOCOL;
+        assert!(!r.takes_own_bell(), "4.3");
+        r.protocol = OWN_BELL_PROTOCOL;
+        assert!(r.takes_own_bell() && r.tells_hand_turns());
+        r.protocol = 5 << 16 | 4;
+        assert!(!r.takes_own_bell());
     }
 
     #[test]

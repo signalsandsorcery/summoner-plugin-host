@@ -49,6 +49,8 @@ pub struct AudioCounters {
     /// Diagnostics (not in the telemetry layout): ring syscalls made, and the ring time of the last ring and the worst
     /// one, in host ticks (`runecraft_ipc::bridge::ticks_to_ns` converts; the callback never converts).
     pub rings: AtomicU64,
+    /// Diagnostic: chains woken at their own bell ([`ring_group_with`]), cumulative.
+    pub own_bell_wakes: AtomicU64,
     /// Ring time summed over every ring, in host ticks.
     pub ring_ticks_total: AtomicU64,
     /// The last ring's time, in host ticks.
@@ -115,6 +117,9 @@ pub struct ChainLink {
     pub plugin_latency: u32,
     /// The plugin parameter id (`slot << 24 | index`) of each model parameter of the node.
     pub param_ids: Arc<[u32]>,
+    /// The chain's thread waits on its region's own `seq` bell, not on its group's hub (Windows, past the hubs' waiter
+    /// slots): whoever rings the group rings it too ([`ring_group_with`]).
+    pub own_bell: bool,
     /// A render set's job. `Some` only on a link a render job made ([`ChainLink::for_render`]);
     /// the graph's offline render then exchanges the node's blocks synchronously through it
     /// ([`crate::render::RenderJob::block`]) instead of this module's pipeline. A live link never has one.
@@ -141,6 +146,7 @@ impl ChainLink {
             monitor,
             plugin_latency,
             param_ids,
+            own_bell: false,
             #[cfg(not(loom))]
             render: None,
         }
@@ -158,6 +164,7 @@ impl ChainLink {
             monitor: self.monitor,
             plugin_latency: self.plugin_latency,
             param_ids: self.param_ids.clone(),
+            own_bell: self.own_bell,
             render: Some(job),
         }
     }
@@ -1711,6 +1718,20 @@ fn load_plane(dst: &mut [f32], src: &[AtomicU32]) -> bool {
 /// that wakeup; tests/ring_value.rs fails.
 #[inline]
 pub fn ring_group(page: &ChildPage, group: usize, block: u64, counters: &AudioCounters) {
+    ring_group_with(page, group, block, &[], counters);
+}
+
+/// [`ring_group`], and then the bell of each of the group's chains that wait on their own ([`ChainLink::own_bell`]):
+/// one wake each, without a store, for the exchange already published `seq`. One ring in the counters; every refused
+/// wake is counted. Mutation `mutant_own_bell_not_rung`: they are not woken.
+#[inline]
+pub fn ring_group_with(
+    page: &ChildPage,
+    group: usize,
+    block: u64,
+    own: &[Arc<ChainLink>],
+    counters: &AudioCounters,
+) {
     let hub = page.hub_waker(group);
     let t0 = crate::sync::host_ticks();
     // Diagnostic: a Relaxed stamp of the ring for the child's wake-to-run timing; not part of the child
@@ -1726,6 +1747,15 @@ pub fn ring_group(page: &ChildPage, group: usize, block: u64, counters: &AudioCo
     if hub.ring(value).is_err() {
         bump(&counters.doorbell_errors, 1);
     }
+    #[cfg(not(loom))]
+    for link in own {
+        if !cfg!(mutant_own_bell_not_rung) && link.region.seq_waker().wake().is_err() {
+            bump(&counters.doorbell_errors, 1);
+        }
+    }
+    #[cfg(loom)]
+    let _ = own;
+    bump(&counters.own_bell_wakes, own.len() as u64);
     let dt = crate::sync::host_ticks().wrapping_sub(t0);
     bump(&counters.rings, 1);
     bump(&counters.ring_ticks_total, dt);

@@ -37,8 +37,8 @@ pub const MAGIC: u32 = 0x4353_4153;
 /// `editor.open` receipt's `editorWindow`, the FanOut registration region); on unix the constant stays 4.0, so
 /// every unix byte is unchanged, and a unix host application accepts any 4.x. The next unix additive change takes 4.2, never 4.1.
 ///
-/// 4.2 and 4.3 are negotiated on the control channel (`codec::PARAM_EDIT_RECEIPTS_PROTOCOL`,
-/// `codec::HAND_TURNS_PROTOCOL`): the region is 4.0's, unchanged.
+/// 4.2, 4.3 and 4.4 are negotiated on the control channel (`codec::PARAM_EDIT_RECEIPTS_PROTOCOL`,
+/// `codec::HAND_TURNS_PROTOCOL`, `codec::OWN_BELL_PROTOCOL`): the region is 4.0's, unchanged.
 #[cfg(not(windows))]
 pub const ABI_VERSION: u32 = 4 << 16;
 /// Protocol 4.1's Windows-only additive layout (the Windows port's file).

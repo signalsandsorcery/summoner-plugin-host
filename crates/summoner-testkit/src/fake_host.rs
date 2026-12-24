@@ -374,6 +374,10 @@ struct Opts {
     /// window is open: `<turns> <held 0|1> <state>` (the turns ended so far, whether one goes on, and the plugin's state
     /// now), read at each generations poll. The double counts from what the file says as it starts, as a new child does.
     hand_turns: Option<Hands>,
+    /// `--no-own-bell`: a Windows child of before protocol 4.4, whose every live chain needs a waiter slot.
+    no_own_bell: bool,
+    /// `--bell-only`: a chain on its own bell looks by itself every 10 s only, so nothing but the bell wakes it in a test.
+    bell_only: bool,
     /// `--editor-window-hwnd <n>`: answer `editor.open` as a host-embedding (Windows) child does, its receipt carrying
     /// `editorWindow: {"hwnd": n}` (protocol 4.1). Absent, the receipt is `{}` as every unix child's.
     editor_window_hwnd: Option<u64>,
@@ -1251,6 +1255,8 @@ pub fn main() {
                 i += 1;
                 opts.hand_turns = args.get(i).map(|f| Hands::new(f.into()));
             }
+            "--no-own-bell" => opts.no_own_bell = true,
+            "--bell-only" => opts.bell_only = true,
             "--editor-window-hwnd" => {
                 i += 1;
                 opts.editor_window_hwnd = args.get(i).and_then(|s| s.parse().ok());
@@ -1572,6 +1578,12 @@ fn reader_thread(
                     } else {
                         protocol
                     };
+                    let own_bell = cfg!(windows) && receipts && !sh.opts.no_own_bell;
+                    let protocol = if own_bell {
+                        protocol.max(codec::OWN_BELL_PROTOCOL)
+                    } else {
+                        protocol
+                    };
                     sh.receipts.store(receipts, Ordering::SeqCst);
                     sh.said.store(protocol, Ordering::SeqCst);
                     // a 3.6 double wires its page in place and reports it, as the plugin-host child does.
@@ -1613,6 +1625,7 @@ fn reader_thread(
                                     && !matches!(script, HelloScript::Protocol(_));
                                 msg.param_edit_receipts = receipts;
                                 msg.hand_turns = hands;
+                                msg.own_bell = own_bell;
                                 msg
                             },
                             &[],
@@ -2187,8 +2200,11 @@ fn load(sh: &Arc<Shared>, w: &Writer, key: u64, m: codec::ChainLoad, objs: Vec<t
     // Windows: this chain's waiter endpoints on the page's hubs, from the load's waiter event (its `fanSlot`); unix
     // waits on the hub words themselves, as before.
     #[cfg(windows)]
-    let fans = match page.receive_hub_endpoints(m.fan_slot.unwrap_or(0), &mut bells) {
-        Ok(f) => Some(f),
+    let fans = match (m.fan_slot.is_some())
+        .then(|| page.receive_hub_endpoints(m.fan_slot.unwrap_or(0), &mut bells))
+        .transpose()
+    {
+        Ok(f) => f,
         Err(e) => {
             runecraft_rt::safe_eprintln!("fake-host: chain {key}: the waiter endpoints: {e}");
             let mut msg = codec::ChainLoaded::default();
@@ -2226,11 +2242,13 @@ fn load(sh: &Arc<Shared>, w: &Writer, key: u64, m: codec::ChainLoad, objs: Vec<t
             .collect();
         let mutants = (sh.opts.mutant_hard_switch, sh.opts.mutant_no_delay_line);
         let modelled = sh.opts.hist_modelled;
+        let bell_only = sh.opts.bell_only;
         std::thread::Builder::new()
             .name(format!("fake-chain-{key}"))
             .spawn(move || {
                 chain_thread(
                     r, page, fans, pk, st, pl, lines, tc, sr, stats, mutants, render, modelled,
+                    bell_only,
                 )
             })
             .expect("chain thread")
@@ -3459,6 +3477,7 @@ fn chain_thread(
     (hard, undelayed): (bool, bool),
     render: bool,
     hist_modelled: bool,
+    bell_only: bool,
 ) -> Vec<u64> {
     // Windows: the deadline role this thread holds until it returns, as the plugin-host child's chain thread. The
     // call for the time constraint does nothing there. Mutation `mutant_fake_chain_role_unasked` (the class never asked
@@ -3872,10 +3891,13 @@ fn chain_thread(
         if s < done {
             done = s; // a reset seq: follow it
         }
-        // A render set waits on its own seq, never a hub (the worker and the supervisor's ping wake it).
-        let waited = if render || parked.load(Ordering::SeqCst) {
+        // A render set waits on its own seq, never a hub (the worker and the supervisor's ping wake it); so does a
+        // Windows chain loaded without a waiter slot.
+        let own_bell = cfg!(windows) && fans.is_none();
+        let look = if own_bell && bell_only { 10_000 } else { 250 };
+        let waited = if render || own_bell || parked.load(Ordering::SeqCst) {
             r.seq_waker()
-                .wait(s, Some(Instant::now() + Duration::from_millis(250)))
+                .wait(s, Some(Instant::now() + Duration::from_millis(look)))
         } else {
             match fans.as_ref().and_then(|f| f.get(g)) {
                 // Windows: this chain's endpoint on the group's hub.

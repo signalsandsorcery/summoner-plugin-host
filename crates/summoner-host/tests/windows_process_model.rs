@@ -13,6 +13,8 @@
 //! - A `chain.load` with another number of objects fails `pairMismatch`; one without `fanSlot` fails
 //!   `fan_slot_missing` (mutation `--cfg mutant_fan_slot_optional` fails that one); a whole one loads; and no refusal
 //!   leaves a handle behind (the child's handle count before and after).
+//! - A chain loaded with three objects and no `fanSlot` waits on its region's own bell; with a `fanSlot` it is refused
+//!   (mutation `mutant_own_bell_with_a_slot` fails that).
 //! - A chain's thread runs in the system's audio class, by the system's own account; `--no-tc` leaves it at the normal
 //!   priority (mutation `--cfg mutant_chain_role_unasked` fails it).
 //! - The system gives that class to 32 threads of a process. The chains past it run above the priority of ordinary
@@ -181,6 +183,7 @@ struct Raw {
     dec: codec::Decoder,
     pending: Vec<Frame>,
     page: Option<ChildPage>,
+    takes_own_bell: bool,
 }
 
 impl Raw {
@@ -210,6 +213,7 @@ impl Raw {
             dec: codec::Decoder::new(Direction::ToHost),
             pending: Vec::new(),
             page: None,
+            takes_own_bell: false,
         }
     }
 
@@ -262,13 +266,16 @@ impl Raw {
     fn up_with(mut r: Raw) -> Raw {
         let (page, pobj) = ChildPage::create().expect("the child page");
         let bells = page.bell_transferables().expect("the hub set's object");
-        let hello = codec::Hello::new("raw".into(), 1 + bells.len() as u32);
+        let mut hello = codec::Hello::new("raw".into(), 1 + bells.len() as u32);
+        hello.param_edit_receipts = true;
         let mut objs: Vec<&Transferable> = vec![&pobj];
         objs.extend(bells.iter());
         r.send(kind::HELLO, 1, &hello, &objs);
         r.page = Some(page);
-        r.frame(|f| f.header.id == 1, Duration::from_secs(10))
+        let f = r
+            .frame(|f| f.header.id == 1, Duration::from_secs(10))
             .expect("hello's reply");
+        r.takes_own_bell = f.meta_as::<codec::HelloReply>().unwrap().takes_own_bell();
         r
     }
 
@@ -281,6 +288,18 @@ impl Raw {
         objects: Option<usize>,
         fan_slot: Option<u8>,
     ) -> codec::ChainLoaded {
+        // The region stays alive until the child answered.
+        self.load_region(id, key, objects, fan_slot).0
+    }
+
+    /// [`Raw::load`], and the chain's region.
+    fn load_region(
+        &mut self,
+        id: u64,
+        key: u64,
+        objects: Option<usize>,
+        fan_slot: Option<u8>,
+    ) -> (codec::ChainLoaded, Region) {
         let geo = Geometry {
             ch_in: 2,
             ..Geometry::stereo(64)
@@ -318,9 +337,7 @@ impl Raw {
                 Duration::from_secs(10),
             )
             .expect("chain.loaded");
-        // The region stays alive with the test until the child answered.
-        drop(region);
-        f.meta_as().unwrap()
+        (f.meta_as().unwrap(), region)
     }
 
     fn exit_within(&self, within: Duration) -> Option<ChildExit> {
@@ -500,6 +517,9 @@ fn chain_load_refusals_fail_the_load_and_leave_no_handle_behind() {
         (3, false),
         "the load without fanSlot fails"
     );
+    // An own bell's three objects, with a slot named all the same.
+    let both = r.load(14, 5, Some(2), Some(3));
+    assert_eq!((both.chain_key, both.ok), (5, false), "one or the other");
     // Every refused object closed: the count is back where it was (a short settle for the reader's drops).
     let until = Instant::now() + Duration::from_secs(2);
     let mut after = handle_count(pid);
@@ -515,8 +535,8 @@ fn chain_load_refusals_fail_the_load_and_leave_no_handle_behind() {
     );
     // The child and its next load go on.
     assert!(r.load(13, 4, None, Some(2)).ok, "the next whole load loads");
-    let reasons = refusal_reasons(&dir, 2);
-    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    let reasons = refusal_reasons(&dir, 3);
+    assert_eq!(reasons.len(), 3, "{reasons:?}");
     assert!(
         reasons[0].starts_with(
             "pairMismatch: chain.load carries 2 descriptors; a Windows chain.load carries 4"
@@ -524,8 +544,93 @@ fn chain_load_refusals_fail_the_load_and_leave_no_handle_behind() {
         "{reasons:?}"
     );
     assert!(reasons[1].starts_with("fan_slot_missing"), "{reasons:?}");
+    assert!(
+        reasons[2].starts_with("pairMismatch: chain.load carries 3 descriptors"),
+        "{reasons:?}"
+    );
     drop(r);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A chain loaded without a waiter slot runs at its region's own bell: each block answered long before its thread would
+/// look by itself (every 250 ms), while a chain beside it waits on the hub as ever.
+#[test]
+fn a_chain_without_a_waiter_slot_runs_at_its_own_bell() {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering::Acquire;
+    use summoner_rt::rt::{AudioCounters, ChainLink, ChainState, Tempo, Visit, ring_group_with};
+    let mut r = Raw::up();
+    assert!(r.takes_own_bell, "the host says so in its hello");
+    let (hub, on_hub) = r.load_region(10, 1, None, Some(0));
+    let (own, on_own) = r.load_region(11, 2, Some(2), None);
+    assert!(hub.ok && own.ok, "{hub:?} {own:?}");
+    for (id, key) in [(12, 1), (13, 2)] {
+        r.send(
+            kind::CHAIN_PREPARE,
+            id,
+            &codec::ChainRef::new(key, true),
+            &[],
+        );
+        r.frame(
+            |f| f.header.kind == kind::CHAIN_PREPARED,
+            Duration::from_secs(10),
+        )
+        .expect("chain.prepared");
+    }
+    let page = Arc::new(r.page.take().unwrap());
+    let link = |region: Region, own_bell| {
+        let mut l = ChainLink::new(
+            Arc::new(region),
+            page.clone(),
+            0,
+            1,
+            false,
+            0,
+            Arc::from([]),
+        );
+        l.own_bell = own_bell;
+        Arc::new(l)
+    };
+    let links = [link(on_hub, false), link(on_own, true)];
+    let counters = AudioCounters::default();
+    let mut states = links
+        .each_ref()
+        .map(|l| ChainState::new(l.region.instance_id(), 1, 0, 64, 144));
+    let mut slow = 0;
+    for block in 1..=40u64 {
+        for (l, st) in links.iter().zip(&mut states) {
+            let v = Visit {
+                block,
+                offset: 0,
+                len: 64,
+                total: 64,
+                pos: block * 64,
+                block_pos: block * 64,
+                loop_frames: 0,
+                loop_start: 0,
+                sample_rate: SR,
+                tempo: Tempo::default(),
+                playing: true,
+                release: false,
+            };
+            let (mut a, mut b) = ([0.5f32; 64], [0.5f32; 64]);
+            assert!(st.visit(l, &v, [&mut a, &mut b], &[], &[], &counters));
+        }
+        ring_group_with(&page, 0, block, &links[1..], &counters);
+        let from = Instant::now();
+        while links
+            .iter()
+            .any(|l| l.region.ack().load(Acquire) < l.region.seq().load(Acquire))
+        {
+            assert!(
+                from.elapsed() < Duration::from_secs(2),
+                "block {block} is not answered"
+            );
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        slow += u32::from(from.elapsed() > Duration::from_millis(40));
+    }
+    assert!(slow < 5, "{slow} of 40 blocks were answered late");
 }
 
 /// The base priorities of the process's threads, highest first, as the system lists them.
