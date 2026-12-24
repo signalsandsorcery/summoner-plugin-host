@@ -1350,9 +1350,14 @@ fn load(
         Ok(r) => r,
         Err(e) => return fail_load(sh, key, &format!("region: {e}")),
     };
-    let fans = match page.receive_hub_endpoints(m.fan_slot.unwrap_or(0), &mut bells) {
-        Ok(f) => f,
-        Err(e) => return fail_load(sh, key, &format!("fan-out endpoint: {e}")),
+    // Windows, no slot named: the chain waits on its region's own bell and has no endpoint on the hubs.
+    let fans = if cfg!(windows) && m.fan_slot.is_none() {
+        None
+    } else {
+        match page.receive_hub_endpoints(m.fan_slot.unwrap_or(0), &mut bells) {
+            Ok(f) => Some(f),
+            Err(e) => return fail_load(sh, key, &format!("fan-out endpoint: {e}")),
+        }
     };
     // (The descriptor closed once mapped, inside `Region::open`, where the explicit drop of before was.)
     // This process's view of the region wired in place, counted (each side wires its own mapping).

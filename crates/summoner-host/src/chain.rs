@@ -332,7 +332,7 @@ pub struct Chain {
     /// This chain's waiter endpoint on each ring group's hub, one waiter slot in all of them (the load's waiter slot
     /// on Windows, its event shared by every group; slot 0, the shared word, on unix). The thread waits on the
     /// endpoint of the group it reads, so an unpark into another group needs nothing new.
-    fans: summoner_rt::HubEndpoints,
+    fans: Option<summoner_rt::HubEndpoints>,
     /// The slots' records in the wired arena (the chain thread reads each slot's atomics and plugin every block).
     pub slots: runecraft_rt::arena::ArenaSlice<SlotEntry>,
     pub procs: runecraft_rt::rt_lock::WiredLock<Procs>,
@@ -413,7 +413,7 @@ impl Chain {
         stats: bool,
         noalloc_blocks: u32,
         render: bool,
-        fans: summoner_rt::HubEndpoints,
+        fans: Option<summoner_rt::HubEndpoints>,
     ) -> Chain {
         let initial_group = u64::from(region.group().load(Ordering::Acquire).min(3));
         let c = Chain {
@@ -1071,18 +1071,19 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
             c.applied_routing.store(routing, Ordering::Release);
             applied_routing = routing;
         }
-        // A parked chain and a render set wait on their own seq, never on a hub.
+        // A parked chain, a render set and a chain on its own bell wait on their own seq, never on a hub.
         let waited = if c.render || routing & PARKED_BIT != 0 {
             r.seq_waker()
                 .wait(seq, Some(Instant::now() + Duration::from_millis(250)))
         } else {
-            match c.fans.get(g) {
+            match c.fans.as_ref().and_then(|f| f.get(g)) {
                 Some(fan) => fan.wait(
                     c.page.hub(g),
                     h,
                     Some(Instant::now() + Duration::from_millis(250)),
                 ),
-                // (Never: the page's endpoints cover every group and `g` is clamped; the seq's own wait instead.)
+                // A chain on its own bell: whoever rings its group rings it too. (A group past the endpoints: never,
+                // for they cover every group and `g` is clamped.)
                 None => r
                     .seq_waker()
                     .wait(seq, Some(Instant::now() + Duration::from_millis(250))),

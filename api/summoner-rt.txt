@@ -204,6 +204,7 @@ pub field summoner_rt::AudioCounters::midi_all_notes_off: core::sync::atomic::At
 pub field summoner_rt::AudioCounters::midi_carried: core::sync::atomic::AtomicU64
 pub field summoner_rt::AudioCounters::midi_dropped: core::sync::atomic::AtomicU64
 pub field summoner_rt::AudioCounters::non_finite: core::sync::atomic::AtomicU64
+pub field summoner_rt::AudioCounters::own_bell_wakes: core::sync::atomic::AtomicU64
 pub field summoner_rt::AudioCounters::param_deferred: core::sync::atomic::AtomicU64
 pub field summoner_rt::AudioCounters::ring_ticks_last: core::sync::atomic::AtomicU64
 pub field summoner_rt::AudioCounters::ring_ticks_max: core::sync::atomic::AtomicU64
@@ -214,6 +215,7 @@ pub field summoner_rt::AudioCounters::slot_bypassed: core::sync::atomic::AtomicU
 pub field summoner_rt::ChainLink::depth: u8
 pub field summoner_rt::ChainLink::group: u8
 pub field summoner_rt::ChainLink::monitor: bool
+pub field summoner_rt::ChainLink::own_bell: bool
 pub field summoner_rt::ChainLink::page: alloc::rcs::arc::Arc<summoner_rt::region::ChildPage>
 pub field summoner_rt::ChainLink::param_ids: alloc::rcs::arc::Arc<[u32]>
 pub field summoner_rt::ChainLink::plugin_latency: u32
@@ -305,6 +307,7 @@ pub field summoner_rt::rt::AudioCounters::midi_all_notes_off: core::sync::atomic
 pub field summoner_rt::rt::AudioCounters::midi_carried: core::sync::atomic::AtomicU64
 pub field summoner_rt::rt::AudioCounters::midi_dropped: core::sync::atomic::AtomicU64
 pub field summoner_rt::rt::AudioCounters::non_finite: core::sync::atomic::AtomicU64
+pub field summoner_rt::rt::AudioCounters::own_bell_wakes: core::sync::atomic::AtomicU64
 pub field summoner_rt::rt::AudioCounters::param_deferred: core::sync::atomic::AtomicU64
 pub field summoner_rt::rt::AudioCounters::ring_ticks_last: core::sync::atomic::AtomicU64
 pub field summoner_rt::rt::AudioCounters::ring_ticks_max: core::sync::atomic::AtomicU64
@@ -315,6 +318,7 @@ pub field summoner_rt::rt::AudioCounters::slot_bypassed: core::sync::atomic::Ato
 pub field summoner_rt::rt::ChainLink::depth: u8
 pub field summoner_rt::rt::ChainLink::group: u8
 pub field summoner_rt::rt::ChainLink::monitor: bool
+pub field summoner_rt::rt::ChainLink::own_bell: bool
 pub field summoner_rt::rt::ChainLink::page: alloc::rcs::arc::Arc<summoner_rt::region::ChildPage>
 pub field summoner_rt::rt::ChainLink::param_ids: alloc::rcs::arc::Arc<[u32]>
 pub field summoner_rt::rt::ChainLink::plugin_latency: u32
@@ -516,6 +520,7 @@ pub fn summoner_rt::rt::HeldNotes::is_pedal_down(&self, channel: u8) -> bool
 pub fn summoner_rt::rt::HeldNotes::release(&mut self, stopped: bool, emit: impl core::ops::function::FnMut([u8; 3])) -> u32
 pub fn summoner_rt::rt::HeldNotes::sent(&mut self, event: [u8; 3])
 pub fn summoner_rt::rt::ring_group(page: &summoner_rt::region::ChildPage, group: usize, block: u64, counters: &summoner_rt::rt::AudioCounters)
+pub fn summoner_rt::rt::ring_group_with(page: &summoner_rt::region::ChildPage, group: usize, block: u64, own: &[alloc::rcs::arc::Arc<summoner_rt::rt::ChainLink>], counters: &summoner_rt::rt::AudioCounters)
 pub fn summoner_rt::sync::host_ticks() -> u64
 pub mod summoner_rt::midi
 pub mod summoner_rt::region
