@@ -60,6 +60,12 @@ pub(crate) const LOAD_OBJECTS: u32 = 4;
 /// The objects of a Windows `chain.load` without a `fanSlot`: the region and its two doorbells' events. The chain waits
 /// on its own `seq` bell (4.4).
 const OWN_BELL_OBJECTS: u32 = 3;
+/// The newest protocol that this platform's child speaks: the own bell is Windows' alone.
+const NEWEST_PROTOCOL: u32 = if cfg!(windows) {
+    codec::OWN_BELL_PROTOCOL
+} else {
+    codec::HAND_TURNS_PROTOCOL
+};
 /// This platform's name in a pair-mismatch reason.
 const OS_NAME: &str = if cfg!(windows) { "Windows" } else { "unix" };
 
@@ -190,12 +196,7 @@ pub fn reader_thread(
                         msg.protocol = if m.param_edit_receipts {
                             wire::PROTOCOL
                                 .max(codec::PARAM_EDIT_RECEIPTS_PROTOCOL)
-                                .max(codec::HAND_TURNS_PROTOCOL)
-                                .max(if cfg!(windows) {
-                                    codec::OWN_BELL_PROTOCOL
-                                } else {
-                                    0
-                                })
+                                .max(NEWEST_PROTOCOL)
                         } else {
                             wire::PROTOCOL
                         };
