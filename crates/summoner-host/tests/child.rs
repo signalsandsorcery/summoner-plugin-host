@@ -1596,10 +1596,11 @@ impl RenderSet {
 /// A render set's latency handover is never forced (`summoner_plugin::handover::force_bound`): with every gap
 /// between two render blocks past the take bound (a render worker held by a slower chain: 30 ms at B = 64, where the
 /// bound is 5.33 ms, and at B = 512, where it is 21.33 ms), the take waits for the chain's own drain, every time. The
-/// rendered sine has no step past the handover's bound anywhere in the transition (a forced take's drop to silence at
-/// its block's first frame is a step of up to the sine's whole amplitude).
+/// change falls between two blocks: the song before it, the plugin's own emptied line, the song at the new latency, and not
+/// one frame that is faded or that passes the plugin by.
 ///
-/// Mutation: the force bound applied to a render set too: the take is forced in a gap, `forced_take`, and the drop.
+/// Mutation `mutant_render_fades_through_a_change`: the change is faded. The force bound applied to a render set too: the
+/// take is forced in a gap, `forced_take`.
 #[test]
 fn a_render_sets_handover_waits_for_its_drain_past_any_block_gap() {
     if lab_plugins::absent("a_render_sets_handover_waits_for_its_drain_past_any_block_gap") {
@@ -1644,31 +1645,24 @@ fn a_render_sets_handover_waits_for_its_drain_past_any_block_gap() {
         let p = (0..4 * b)
             .find(|p| (b..4 * b).all(|t| y[t] == x(t, *p)))
             .expect("the early blocks are the input at a fixed pipeline delay");
-        let first = (0..y.len())
-            .find(|&t| (y[t] - x(t, p)).abs() > 1e-6)
+        let first = (b..y.len())
+            .find(|&t| y[t] != x(t, p))
             .expect("the output leaves delay 0");
-        let onset = (first..y.len())
-            .find(|&t| (t..y.len()).all(|u| y[u] == x(u, p + 4096)))
-            .expect("the output ends at delay 4096");
-        let (at, step) = (first.max(1)..onset)
-            .map(|t| (t, (y[t] - y[t - 1]).abs()))
-            .fold((0, 0.0f32), |m, s| if s.1 > m.1 { s } else { m });
-        let bound = A * w as f32
-            + std::f32::consts::PI / (2.0 * summoner_plugin::handover::FADE as f32) * (2.0 * A);
-        println!("render set B = {b}: largest step {step} at frame {at} (bound {bound})");
-        assert!(
-            step <= bound,
-            "B = {b}: a step of {step} at frame {at} inside a render set's handover (bound {bound}): a forced take's \
-             drop to silence"
-        );
+        // The change falls between two blocks: the plugin's own emptied line is all that is missing, no frame is faded and
+        // none passes the plugin by.
+        assert!(first % b <= 1, "B = {b}: the change at frame {first}");
+        let edge = first - first % b;
+        for (t, y) in y.iter().enumerate().skip(edge) {
+            let want = if t < edge + 4096 { 0.0 } else { x(t, p + 4096) };
+            assert_eq!(*y, want, "B = {b}: frame {t}, the change at {edge}");
+        }
     }
 }
 
 /// A render waits for the plugin's cycle: with the processor out for 200 ms (`REACTIVATE=200`) and blocks asked for
-/// as fast as they come, at most two pass through (the one that fades out, the one that fades back in), so a render never
-/// holds as many dry blocks as the machine was slow.
+/// as fast as they come, none passes the plugin by.
 ///
-/// Mutation `mutant_render_runs_through_a_latency_change`: hundreds.
+/// Mutations `mutant_render_fades_through_a_change`: two do; `mutant_render_runs_through_a_latency_change`: hundreds.
 #[test]
 fn a_render_waits_for_a_latency_change_instead_of_playing_on() {
     let sine: std::sync::Arc<[f32]> = vec![0.25; 48_000].into();
@@ -1705,7 +1699,7 @@ fn a_render_waits_for_a_latency_change_instead_of_playing_on() {
         }
         left -= i32::from(done);
     }
-    assert!(passed <= 2, "{passed} blocks passed the plugin by");
+    assert_eq!(passed, 0, "blocks passed the plugin by");
 }
 
 /// A plugin that asks from inside a block, as a real one does: its change begins at the next block, in every render of it.
@@ -1885,10 +1879,15 @@ fn a_real_plugins_change_falls_on_the_same_frame_in_every_render() {
             assert_eq!(differ, None, "asked at {at}: the first frame that differs");
         }
     }
-    // Well after the change: the plugin again, and as late as it says.
+    // From the change on: the plugin again, and as late as it says; before it, its own emptied line is silent.
     let y = render(10_000, 0);
-    for (i, y) in y.iter().enumerate().take(end).skip(20_000) {
-        let want = (i - b - 300) as f32 / 48_000.0 * 0.5;
+    let edge = 10_000 - 10_000 % b + 2 * b;
+    for (i, y) in y.iter().enumerate().take(end).skip(edge) {
+        let want = if i < edge + 300 {
+            0.0
+        } else {
+            (i - b - 300) as f32 / 48_000.0 * 0.5
+        };
         assert!((y - want).abs() < 1e-4, "frame {i}: {y}, not {want}");
     }
     for how in [1, 5, 30] {
