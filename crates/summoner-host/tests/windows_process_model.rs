@@ -596,11 +596,15 @@ fn until_priorities(pid: u32, what: &str, good: impl Fn(&[i32]) -> bool) {
 
 #[test]
 fn chains_past_the_systems_audio_class_stay_above_ordinary_programs() {
-    /// The base priority of an ordinary thread of an ordinary program.
-    const NORMAL: i32 = 8;
+    // An ordinary thread's base priority: 8 as a rule, 6 where the tests run in a process of a lower class. The host
+    // takes its class from this process, whose own threads are all ordinary.
+    let ordinary = thread_priorities(std::process::id())
+        .last()
+        .copied()
+        .expect("this process has a thread");
     let mut r = Raw::up();
     let pid = r.child.pid();
-    let raised = |v: &[i32]| v.iter().filter(|p| **p > NORMAL).count();
+    let raised = |v: &[i32]| v.iter().filter(|p| **p > ordinary).count();
     let audio = |v: &[i32]| v.iter().filter(|p| **p >= REALTIME_FROM).count();
     let before = raised(&thread_priorities(pid));
     const CHAINS: u8 = 36;
