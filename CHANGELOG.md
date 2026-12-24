@@ -2,7 +2,7 @@
 
 Summoner is pre-1.0: a minor release may change the public API. Each such change is listed here.
 
-## Unreleased
+## 0.4.3 (2026-12-24)
 
 ### Added
 
@@ -41,6 +41,13 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   is set. `AudioCounters::own_bell_wakes` counts these wakes. So a host program can hold more than 64 live chains; each
   one past the slots costs the ringing thread one more wake, about 2 microseconds. The supervisor of this repository does
   not use it yet. macOS and Linux have no such slots and do not say it.
+- `summoner_proto::plugin::PluginKey`: a plug-in's own identity, a VST3 class by its class id or an Audio Unit by
+  its three codes, with its one text form (`vst3:` and 32 lowercase hex digits; `au:` and three groups of 8
+  lowercase hex digits joined by `-`): `PluginKey::parse` accepts exactly that form, `PluginKey::to_text` writes it,
+  and the two round-trip.
+- `summoner_proto::plugin::au_code_bytes`: the Audio Unit code rule (each code non-zero, each byte printable ASCII
+  and none of `,` `:` `/`), its error naming the code and the byte, never the value. `summoner_scan::class_facts`
+  uses both.
 
 ### Changed
 
@@ -93,21 +100,6 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   a crash, after the slot's state and before the chain is prepared, each answered under its own request id.
   `KeepState::edits_through` names the last edit a stored state holds. A host program that ends within five seconds of
   getting them loses them: `Event::EditsDropped` names each.
-
-## 0.4.3
-
-### Added
-
-- `summoner_proto::plugin::PluginKey`: a plug-in's own identity, a VST3 class by its class id or an Audio Unit by
-  its three codes, with its one text form (`vst3:` and 32 lowercase hex digits; `au:` and three groups of 8
-  lowercase hex digits joined by `-`): `PluginKey::parse` accepts exactly that form, `PluginKey::to_text` writes it,
-  and the two round-trip.
-- `summoner_proto::plugin::au_code_bytes`: the Audio Unit code rule (each code non-zero, each byte printable ASCII
-  and none of `,` `:` `/`), its error naming the code and the byte, never the value. `summoner_scan::class_facts`
-  uses both.
-
-### Fixed
-
 - `summoner-scan`: a connection reset on the scan child's channel ends the stream as end of file does (clean
   between frames, half a frame inside one), so the child's exit decides the verdict. Linux reports a reset where
   macOS reports end of file when the child closes its end with bytes unread; it used to be a fault, and after the
