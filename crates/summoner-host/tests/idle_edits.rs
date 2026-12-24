@@ -408,7 +408,7 @@ fn a_state_put_back_at_rest_is_the_one_the_plugin_holds_and_shows() {
         return;
     }
     let xml = vst3_ref(
-        &lab_plugins::dir().join("vst3/summoner-lab-synth.vst3"),
+        &lab_plugins::at("vst3/summoner-lab-synth.vst3"),
         &lab_cid(2, 0x50, 0),
         "Summoner Lab Synth",
     );
@@ -476,7 +476,7 @@ fn a_state_put_back_while_the_song_plays_is_shown() {
         return;
     }
     let xml = vst3_ref(
-        &lab_plugins::dir().join("vst3/summoner-lab-synth.vst3"),
+        &lab_plugins::at("vst3/summoner-lab-synth.vst3"),
         &lab_cid(2, 0x50, 0),
         "Summoner Lab Synth",
     );
@@ -542,7 +542,7 @@ fn a_state_put_back_as_the_song_stops_is_shown() {
         return;
     }
     let xml = vst3_ref(
-        &lab_plugins::dir().join("vst3/summoner-lab-synth.vst3"),
+        &lab_plugins::at("vst3/summoner-lab-synth.vst3"),
         &lab_cid(2, 0x50, 0),
         "Summoner Lab Synth",
     );
