@@ -1,13 +1,13 @@
 [package]
 name = "summoner-plugin"
-description = "The plugin slot rules a plugin host shares: the flattened parameter-tree order, the parameter name cut, and the reactivation handover (the five-state word, the bypass delay line, the fade); safe code only"
+description = "The rules that a plug-in host applies to every plug-in: its channels, the order and names of its parameters, and the handover when it changes its latency"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
-readme = "../../README.md"
+readme = "README.md"
 categories = ["multimedia::audio"]
 keywords = ["audio", "plugin", "vst3", "au"]
 

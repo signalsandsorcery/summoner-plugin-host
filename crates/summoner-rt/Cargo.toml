@@ -1,13 +1,13 @@
 [package]
 name = "summoner-rt"
-description = "The plugin host's realtime exchange, host side: typed atomic views of a region and the child page, the callback's collect / publish / breaker / ring, the held notes and the chase, the MIDI carry, the render worker's synchronous exchange; safe code only"
+description = "What an audio callback calls to hand a block to Summoner's plug-in host process and take its output back, without blocking, locking or allocating"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
-readme = "../../README.md"
+readme = "README.md"
 categories = ["multimedia::audio"]
 keywords = ["audio", "plugin", "vst3", "au"]
 

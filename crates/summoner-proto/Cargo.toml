@@ -1,13 +1,13 @@
 [package]
 name = "summoner-proto"
-description = "The plugin-host child protocol: the region layout and its field tables (data a C header can be generated from), the control-channel codec (frames, the streaming decoder, the typed meta), the plugin ref and scan class, the state blob framing; safe code only"
+description = "The protocol between an audio program and Summoner's plug-in host process: the shared memory's layout, the control messages and the frame of a saved state, in safe code only"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
-readme = "../../README.md"
+readme = "README.md"
 categories = ["multimedia::audio"]
 keywords = ["audio", "plugin", "vst3", "au"]
 
