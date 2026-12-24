@@ -937,10 +937,54 @@ fn run(c: &Chain, mut s: Scratch) -> Vec<u64> {
     out
 }
 
+/// Windows: the audio class of a live chain's thread, which it holds while the chain is not parked. The system gives it
+/// to 32 threads of a process, so a parked chain, which plays nothing, gives it back for one that plays.
+#[cfg(windows)]
+#[derive(Default)]
+struct AudioRole {
+    /// The class to ask for (none: a render's thread, or `--no-tc`).
+    class: Option<runecraft_rt::os::ThreadClass>,
+    held: Option<runecraft_rt::os::RoleGrant>,
+    told: bool,
+}
+
+#[cfg(windows)]
+impl AudioRole {
+    /// Asks the system for the class; refused, the thread runs above the priority of ordinary programs, so that a busy
+    /// one does not hold the chain up. Said once. Mutations (tests/windows_process_model.rs): `mutant_chain_role_unasked`
+    /// never asks; `mutant_refused_role_stays_normal` leaves a refused thread at the normal priority.
+    fn take(&mut self, key: u64) {
+        use runecraft_rt::os::{ThreadClass, promote_current};
+        let Some(class) = self.class else { return };
+        if self.held.is_some() || cfg!(mutant_chain_role_unasked) {
+            return;
+        }
+        self.held = match promote_current(class) {
+            Ok(role) => Some(role),
+            Err(e) => {
+                if !std::mem::replace(&mut self.told, true) {
+                    eprintln!(
+                        "[summoner-host] chain {key}: no audio priority from the system ({e:?}); it runs above the normal one"
+                    );
+                }
+                (!cfg!(mutant_refused_role_stays_normal))
+                    .then(|| promote_current(ThreadClass::Interactive).ok())
+                    .flatten()
+            }
+        };
+    }
+
+    /// Mutation `mutant_parked_chain_keeps_role` (tests/windows_process_model.rs).
+    fn give_back(&mut self) {
+        if !cfg!(mutant_parked_chain_keeps_role) {
+            self.held = None;
+        }
+    }
+}
+
 fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
-    // Windows: the deadline role this thread holds until the loop returns.
     #[cfg(windows)]
-    let mut _role = None;
+    let mut role = AudioRole::default();
     if c.render {
         // The QoS table: render sets run user-initiated, never under a time constraint.
         runecraft_rt::os::set_thread_qos_user_initiated();
@@ -954,21 +998,15 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
             #[cfg(not(windows))]
             runecraft_ipc::bridge::set_time_constraint(period, period / 2, period);
             // Windows has no such policy (the call above does nothing there): its deadline class is one the thread
-            // holds and gives back. A refusal is said and the chain plays at the normal priority. Mutation
-            // `mutant_chain_role_unasked` (the class never asked for) fails tests/windows_process_model.rs.
+            // holds and gives back.
             #[cfg(windows)]
-            if !cfg!(mutant_chain_role_unasked) {
-                match runecraft_rt::os::promote_current(runecraft_rt::os::ThreadClass::Realtime {
+            {
+                role.class = Some(runecraft_rt::os::ThreadClass::Realtime {
                     period,
                     computation: period / 2,
                     constraint: period,
-                }) {
-                    Ok(role) => _role = Some(role),
-                    Err(e) => eprintln!(
-                        "[summoner-host] chain {}: no audio priority from the system ({e:?}); it runs at the normal one",
-                        c.key
-                    ),
-                }
+                });
+                role.take(c.key);
             }
         }
     }
@@ -1022,6 +1060,13 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
                 if c.routing.load(Ordering::Acquire) != routing || c.stop.load(Ordering::Acquire) {
                     continue;
                 }
+            }
+            // The class before the word that says the chain is unparked: its first block already has it.
+            #[cfg(windows)]
+            if routing & PARKED_BIT == 0 {
+                role.take(c.key);
+            } else {
+                role.give_back();
             }
             c.applied_routing.store(routing, Ordering::Release);
             applied_routing = routing;

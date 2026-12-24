@@ -84,10 +84,11 @@ fn a_press_in_the_window_is_one_turn() {
     }
     let (mut rig, _link) = hand_rig("hand-press", &["--test-click", "300", "--test-hold", "900"]);
     open_window(&mut rig);
-    assert_eq!(
-        hands(&mut rig, Duration::from_millis(3_000), false),
-        [(0, true), (1, false), (1, false)]
-    );
+    // The end and its second telling are one word when the supervisor looks later than both, as on a busy machine.
+    let told = hands(&mut rig, Duration::from_millis(3_000), false);
+    assert_eq!(told[0], (0, true), "{told:?}");
+    assert!(told[1..].iter().all(|(_, held)| !held), "{told:?}");
+    assert_eq!(told[1..].iter().map(|(ended, _)| ended).sum::<u64>(), 2);
     drop(rig);
     let (mut rig, _link) = hand_rig(
         "hand-title",

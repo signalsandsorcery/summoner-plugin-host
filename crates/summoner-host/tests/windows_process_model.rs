@@ -15,6 +15,9 @@
 //!   leaves a handle behind (the child's handle count before and after).
 //! - A chain's thread runs in the system's audio class, by the system's own account; `--no-tc` leaves it at the normal
 //!   priority (mutation `--cfg mutant_chain_role_unasked` fails it).
+//! - The system gives that class to 32 threads of a process. The chains past it run above the priority of ordinary
+//!   programs (mutation `mutant_refused_role_stays_normal`), and a parked chain gives its place back for one that is
+//!   unparked (mutation `mutant_parked_chain_keeps_role`).
 //! - The host application killed, the host dies with it (its job).
 #![cfg(windows)]
 
@@ -576,6 +579,66 @@ fn a_chains_thread_runs_in_the_systems_audio_class() {
         }
         assert_eq!(audio(&now), wanted, "{args:?}: {now:?}");
     }
+}
+
+/// Waits until the host's threads are as `good` says.
+fn until_priorities(pid: u32, what: &str, good: impl Fn(&[i32]) -> bool) {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let now = thread_priorities(pid);
+        if good(&now) {
+            return;
+        }
+        assert!(Instant::now() < until, "{what}: {now:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn chains_past_the_systems_audio_class_stay_above_ordinary_programs() {
+    // An ordinary thread's base priority: 8 as a rule, 6 where the tests run in a process of a lower class. The host
+    // takes its class from this process, whose own threads are all ordinary.
+    let ordinary = thread_priorities(std::process::id())
+        .last()
+        .copied()
+        .expect("this process has a thread");
+    let mut r = Raw::up();
+    let pid = r.child.pid();
+    let raised = |v: &[i32]| v.iter().filter(|p| **p > ordinary).count();
+    let audio = |v: &[i32]| v.iter().filter(|p| **p >= REALTIME_FROM).count();
+    let before = raised(&thread_priorities(pid));
+    const CHAINS: u8 = 36;
+    for n in 0..CHAINS {
+        assert!(
+            r.load(10 + u64::from(n), u64::from(n) + 1, None, Some(n))
+                .ok
+        );
+    }
+    until_priorities(pid, "every chain is raised", |v| {
+        raised(v) == before + usize::from(CHAINS)
+    });
+    let given = audio(&thread_priorities(pid));
+    assert!(
+        given < usize::from(CHAINS),
+        "the system's limit is not reached: {given}"
+    );
+
+    // The chains that have the class are parked, all but two; then a chain that was refused is parked and unparked.
+    let route = |r: &mut Raw, k: u16, key: u64| {
+        let m = codec::ChainUnpark::new(key, 0);
+        r.send(k, 100 + key, &m, &[]);
+    };
+    for key in 3..=given as u64 {
+        route(&mut r, kind::CHAIN_PARK, key);
+    }
+    until_priorities(pid, "parked chains give the class back", |v| audio(v) == 2);
+    let last = u64::from(CHAINS);
+    route(&mut r, kind::CHAIN_PARK, last);
+    until_priorities(pid, "the refused one is parked", |v| {
+        raised(v) == before + 2 + usize::from(CHAINS) - given - 1
+    });
+    route(&mut r, kind::CHAIN_UNPARK, last);
+    until_priorities(pid, "the unparked chain has the class", |v| audio(v) == 3);
 }
 
 /// The host application as a process of its own (this test binary re-run): it spawns a host, prints its pid, and
