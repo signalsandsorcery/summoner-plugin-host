@@ -946,6 +946,14 @@ uint64_t summoner_vst3_plugin_edits_ended(summoner_vst3_plugin* p) noexcept {
     return p->handler.ended.load(std::memory_order_acquire);
 }
 
+uint32_t summoner_vst3_plugin_edits_queued(const summoner_vst3_plugin* p) noexcept {
+    return p->handler.head.load(std::memory_order_acquire);
+}
+
+uint32_t summoner_vst3_plugin_edits_taken(const summoner_vst3_plugin* p) noexcept {
+    return p->handler.tail.load(std::memory_order_acquire);
+}
+
 int summoner_vst3_plugin_take_edit(summoner_vst3_plugin* p, uint32_t* id, double* value) noexcept {
     ComponentHandler::Edit e{};
     if (!p->handler.pop(e))

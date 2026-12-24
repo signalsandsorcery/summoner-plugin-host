@@ -608,6 +608,12 @@ public:
             late_.store(true);
             return kResultOk;
         }
+        if (bytes.size() == 4 && std::memcmp(bytes.data(), "ECHO", 4) == 0)
+            return kResultOk;  // the controller's
+        if (bytes.size() == 5 && std::memcmp(bytes.data(), "SPEAK", 5) == 0)
+            return kResultOk;  // likewise
+        if (bytes.size() == 6 && std::memcmp(bytes.data(), "REFUSE", 6) == 0)
+            return kResultOk;  // likewise
         if (late_.load() && ran_.load()) {
             const std::lock_guard<std::mutex> hold(nextState_.first);
             nextState_.second = bytes;
@@ -869,12 +875,61 @@ public:
     bool late_ = false;
     std::vector<uint8_t> told_;
 
+    // "ECHO": from then on a value the host tells it for parameter 0 is answered with an edit of parameter 1 to the same
+    // value, as a plugin whose parameters hang together makes one.
+    // "REFUSE": it takes no value of the host's for parameter 0: each is answered with an edit back to the one before.
+    bool echo_ = false, refuse_ = false;
+
+    tresult PLUGIN_API setParamNormalized(ParamID id, ParamValue v) SMTG_OVERRIDE {
+        const ParamValue before = getParamNormalized(id);
+        const tresult r = EditController::setParamNormalized(id, v);
+        told_.clear();  // it shows a newer value: a state after it is news again
+        if (echo_ && id == 0 && componentHandler) {
+            componentHandler->beginEdit(1);
+            componentHandler->performEdit(1, v);
+            componentHandler->endEdit(1);
+        }
+        if (refuse_ && id == 0 && componentHandler) {
+            refuse_ = false;  // (the host tells the controller of the edit, too)
+            componentHandler->beginEdit(0);
+            componentHandler->performEdit(0, before);
+            componentHandler->endEdit(0);
+            refuse_ = true;
+        }
+        return r;
+    }
+
     tresult PLUGIN_API setComponentState(IBStream* state) SMTG_OVERRIDE {
         std::vector<uint8_t> bytes;
         if (state == nullptr || !readAll(state, bytes))
             return kResultFalse;
         if (bytes.size() == 7 && std::memcmp(bytes.data(), "LATESET", 7) == 0) {
             late_ = true;
+            return kResultOk;
+        }
+        if (bytes.size() == 4 && std::memcmp(bytes.data(), "ECHO", 4) == 0) {
+            echo_ = true;
+            return kResultOk;
+        }
+        if (bytes.size() == 6 && std::memcmp(bytes.data(), "REFUSE", 6) == 0) {
+            refuse_ = true;
+            return kResultOk;
+        }
+        // "SPEAK": 200 ms later the controller edits parameter 0 to the value it had, and parameter 1 to 3/4, as a plugin
+        // that announces its values on its own.
+        if (bytes.size() == 5 && std::memcmp(bytes.data(), "SPEAK", 5) == 0) {
+            IPtr<IComponentHandler> handler = componentHandler;
+            std::thread([handler, v = getParamNormalized(0)] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                if (handler) {
+                    handler->beginEdit(0);
+                    handler->performEdit(0, v);
+                    handler->endEdit(0);
+                    handler->beginEdit(1);
+                    handler->performEdit(1, 0.75);
+                    handler->endEdit(1);
+                }
+            }).detach();
             return kResultOk;
         }
         if (late_ && bytes != told_) {

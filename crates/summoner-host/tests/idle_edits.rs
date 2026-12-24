@@ -469,7 +469,7 @@ fn a_state_put_back_at_rest_is_the_one_the_plugin_holds_and_shows() {
 }
 
 /// The same while the song plays: its next block takes the state, and the parameter list asked right
-/// after the set shows the state's values. Mutations `mutant_state_shown_early`, `mutant_list_before_the_state`.
+/// after the set shows the state's values. Mutation `mutant_state_shown_early`.
 #[test]
 fn a_state_put_back_while_the_song_plays_is_shown() {
     if lab_plugins::absent("a_state_put_back_while_the_song_plays_is_shown") {
@@ -532,6 +532,56 @@ fn a_state_put_back_while_the_song_plays_is_shown() {
             assert_eq!(read(&mut rig, 1), earlier, "and it is held");
         }
     });
+}
+
+/// The song stops, and the state is put back before the host knows that no more blocks come: the parameter list asked right
+/// after it shows the state's values all the same. Mutation `mutant_list_before_the_state`.
+#[test]
+fn a_state_put_back_as_the_song_stops_is_shown() {
+    if lab_plugins::absent("a_state_put_back_as_the_song_stops_is_shown") {
+        return;
+    }
+    let xml = vst3_ref(
+        &lab_plugins::dir().join("vst3/summoner-lab-synth.vst3"),
+        &lab_cid(2, 0x50, 0),
+        "Summoner Lab Synth",
+    );
+    let (mut rig, _) = rig("state-as-the-song-stops");
+    let link = load_xml(&mut rig, 1, &xml);
+    let mut eng = Drive::new(noise(48_000), vec![instrument(&link)], B);
+    let give = |rig: &mut Rig, generation, state: &[u8]| {
+        rig.send(Command::SetState {
+            key: 1,
+            state: vst3_state(0, generation, state),
+        });
+        rig.wait(|e| matches!(e, Event::StateApplied { key: 1, .. }));
+    };
+    give(&mut rig, 1, b"LATESET");
+    let earlier = read(&mut rig, 1);
+    let first = shown(&mut rig, 1);
+    let Ok(summoner_proto::state_blob::Blob::Vst3 {
+        component: Some(component),
+        ..
+    }) = summoner_proto::state_blob::decode(&earlier)
+    else {
+        panic!("no component state");
+    };
+    for generation in 2..7 {
+        rig.send(Command::ParamSet {
+            key: 1,
+            slot: 0,
+            plugin_id: 0,
+            value: 0.5,
+        });
+        rig.wait(|e| matches!(e, Event::ParamSet { key: 1, .. }));
+        for _ in 0..20 {
+            eng.block();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        give(&mut rig, generation, component);
+        assert_eq!(shown(&mut rig, 1), first, "the state's values are shown");
+        assert_eq!(read(&mut rig, 1), earlier, "and it is held");
+    }
 }
 
 /// The state is in the plugin when the set is answered, with no read to ask for it: the silent block came with it.

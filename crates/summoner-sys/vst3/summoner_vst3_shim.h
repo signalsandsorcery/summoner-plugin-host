@@ -154,6 +154,10 @@ int summoner_vst3_editor_user_resize(void* ctx, int phase, double* w, double* h)
 int summoner_vst3_editor_close(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 /* Nonzero while an edit waits for the next block (take_edit would give one). Any thread, no lock. */
 int summoner_vst3_plugin_edit_waiting(const summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+// The edits queued for the processor so far, and those of them taken (both wrap). An edit is older than a moment when
+// edits_taken, asked right after its take_edit, is not past the edits_queued of that moment. Any thread, no lock.
+uint32_t summoner_vst3_plugin_edits_queued(const summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+uint32_t summoner_vst3_plugin_edits_taken(const summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 int summoner_vst3_plugin_take_edit(summoner_vst3_plugin* p, uint32_t* id, double* value) SUMMONER_NOEXCEPT;
 int32_t summoner_vst3_param_count(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 int summoner_vst3_param_get(summoner_vst3_plugin* p, int32_t index, summoner_vst3_param* out) SUMMONER_NOEXCEPT;
