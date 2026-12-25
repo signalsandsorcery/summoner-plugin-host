@@ -2,6 +2,18 @@
 
 Summoner is pre-1.0: a minor release may change the public API. Each such change is listed here.
 
+## Unreleased
+
+### Fixed
+
+- Windows: a scan report counts the bytes of the child's stderr that were lost because the child wrote faster than they
+  were read. They are in `Captured::total`, `Captured::cut` is true and the marker names how many are gone; before, such a
+  report looked complete.
+
+### Added
+
+- `summoner-testkit`: the fake host's `crashlog@<phase>` works on Windows too.
+
 ## 0.4.3 (2026-12-24)
 
 ### Added

@@ -35,6 +35,16 @@ impl Pedal for NoPedal {
 /// One scan of `bundle` by a fresh supervisor whose child runs `script` under the death switch; `step`, when given,
 /// is the child's step deadline.
 fn scan(script: &str, bundle: &Path, step: Option<Duration>) -> ScanReport {
+    scan_logged(script, bundle, step, None)
+}
+
+/// [`scan`] with a crash-log folder.
+fn scan_logged(
+    script: &str,
+    bundle: &Path,
+    step: Option<Duration>,
+    crash_log: Option<PathBuf>,
+) -> ScanReport {
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
         .filter(|(k, _)| k != DEATH_SWITCH_ENV && k != SCAN_SCRIPT_ENV)
         .collect();
@@ -44,6 +54,7 @@ fn scan(script: &str, bundle: &Path, step: Option<Duration>) -> ScanReport {
     if let Some(step) = step {
         cfg.step = step;
     }
+    cfg.crash_log = crash_log;
     let path = bundle.to_str().expect("a UTF-8 temporary path");
     let request = Scan::new(ScanFormat::Vst3, path).expect("a scan request for the bundle");
     ScanSupervisor::new(cfg).scan(&request, &mut NoPedal)
@@ -148,6 +159,46 @@ fn a_unix_only_knob_is_a_usage_exit_on_windows(gain: &Path) {
     }
 }
 
+/// (g) `crashlog@receipt`: the report is in the folder the supervisor gave, attached; with no folder it is in stderr.
+fn a_crash_log_is_attached_or_in_stderr(gain: &Path, dir: &Path) {
+    let logs = dir.join("logs");
+    std::fs::create_dir_all(&logs).expect("the crash-log folder");
+    let logs = logs.canonicalize().expect("the crash-log folder's path");
+    let r = scan_logged("end=crashlog@receipt", gain, None, Some(logs));
+    assert_eq!(r.end, killed(), "stderr {:?}", r.stderr.text());
+    let log = r.crash_log.as_ref().expect("the crash log").text();
+    assert!(
+        log.starts_with(summoner_proto::host_names::CRASH_BANNER),
+        "{log}"
+    );
+    assert!(log.contains(&format!("PID: {}", r.pid.expect("a pid"))));
+    assert!(log.contains("plugin-op: plugin.scan "), "{log}");
+    // Unix has a second place for it, under the home folder, which this test leaves alone.
+    if cfg!(windows) {
+        let r = scan("end=crashlog@receipt", gain, None);
+        assert!(r.crash_log.is_none());
+        let t = r.stderr.text();
+        assert!(t.contains(summoner_proto::host_names::CRASH_BANNER), "{t}");
+        assert!(t.contains("crash log NOT written"), "{t}");
+    }
+}
+
+/// (h) `stderr=<n>`: more than the capture holds. Every byte written is counted, and the report says that some are gone,
+/// whether the cap cut them or (on Windows) the pump dropped them because the child wrote faster than they were read.
+fn a_flood_of_stderr_is_counted_and_said(gain: &Path) {
+    let r = scan("stderr=2000000", gain, None);
+    assert_eq!(ok_classes(&r).len(), 1);
+    let t = r.stderr.text();
+    assert!(
+        (2_000_000..2_010_000).contains(&r.stderr.total),
+        "{}",
+        r.stderr.total
+    );
+    assert!(r.stderr.cut);
+    assert!(r.stderr.bytes.len() <= summoner_scan::scan::STDERR_CAP);
+    assert_eq!(t.matches("of the scan child's stderr cut here]").count(), 1);
+}
+
 fn main() {
     // The same executable is the scan child when the supervisor starts it with `--scan` (on Windows after the two
     // pipe names).
@@ -165,5 +216,7 @@ fn main() {
     a_slow_step_is_a_step_timeout(&gain);
     kill_if_kills_only_a_matching_path(&gain, &doomed);
     a_unix_only_knob_is_a_usage_exit_on_windows(&gain);
+    a_crash_log_is_attached_or_in_stderr(&gain, &dir);
+    a_flood_of_stderr_is_counted_and_said(&gain);
     let _ = std::fs::remove_dir_all(&dir);
 }
