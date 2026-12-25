@@ -295,7 +295,7 @@ copied into this repository; see [VENDORED.md](VENDORED.md).
 
 Signals & Sorcery is a platform for creating and playing interactive music
 ([signalsandsorcery.com](https://signalsandsorcery.com)). An artist writes a song in the desktop app and exports one
-`.sasplay` file, and a listener chooses a path through it in the Minstrel player. The desktop app ships today as Studio
+`.sasplay` file, and a listener chooses a path through it in the Minstrel player. The desktop app ships on the web at [Web Lab](https://signalsandsorceryapi.com/lab/) and on desktop as Lab
 (Lab is its planned name) and exports linear audio. Interactive export and the player are in development.
 
 The apps are built from the open-source components below. Each one is useful on its own, and together they make a
