@@ -178,12 +178,14 @@
 //! `runecraft_ipc::process::windows::terminate_self(9)` (`die`, the code of the fake's other lab deaths there), which
 //! the Windows supervisor reports as `Crashed { exit_code: Some(9) }` where unix reports the SIGKILL as
 //! `Crashed { os_code: Signal(9) }` (both are crashes, and strikes); `hang@<phase>` sleeps until the job ends it;
-//! `class=gain` names the lab gain's Windows VST3 class id. Four knobs stay unix only, and a Windows script that
+//! `class=gain` names the lab gain's Windows VST3 class id. Three knobs stay unix only, and a Windows script that
 //! names one is a usage exit 2 whose message names the knob and says "Unix only":
 //! - `escapee=1` / `escapee-socket=1` (and `--scan-escapee`): a member of a no-breakaway job cannot leave it, and a
 //!   process started outside the job is not observable to the supervisor on Windows, so there is no escapee to model;
-//! - `grandchild=1`: it starts `/bin/sleep`, and no scan test needs a Windows twin today;
-//! - `crashlog@<phase>`: it writes the macOS crash-log path.
+//! - `grandchild=1`: it starts `/bin/sleep`, and no scan test needs a Windows twin today.
+//!
+//! `crashlog@<phase>` writes the report into the `--crash-log` folder, with the Windows handler's `Signal:` line; there is
+//! no other place for it on Windows, so without the flag it goes to stderr. Then the process ends as `kill@` does.
 //!
 //! **The lab's death switch** (shared with the plugin host): [`DEATH_SWITCH_ENV`] `=kill`, read once
 //! at the start of `main`. Set (to exactly `kill`), every death knob above (`crash-load`, the crash parameter, the
@@ -3977,8 +3979,6 @@ mod scan_mode {
         Exit(i32, Phase),
         Kill(Phase),
         Hang(Phase),
-        /// Unix only (the module docs).
-        #[cfg(unix)]
         CrashLog(Phase),
     }
 
@@ -4158,12 +4158,7 @@ mod scan_mode {
                                 ),
                                 None if act == "kill" => End::Kill(p),
                                 None if act == "hang" => End::Hang(p),
-                                #[cfg(unix)]
                                 None if act == "crashlog" => End::CrashLog(p),
-                                #[cfg(windows)]
-                                None if act == "crashlog" => usage(
-                                    "crashlog@<phase>: Unix only (it writes the macOS crash-log path)",
-                                ),
                                 _ => usage(&format!("unknown end {v:?}")),
                             }
                         }
@@ -4196,16 +4191,22 @@ mod scan_mode {
     }
 
     /// host's crash log, as its handler writes it [V host `crash.rs`]: only into an existing directory.
-    #[cfg(unix)]
     fn crash_log(path: &str) -> ! {
+        let signal = if cfg!(windows) {
+            "EXCEPTION_ACCESS_VIOLATION (3221225477)"
+        } else {
+            "SIGSEGV (11)"
+        };
         let report = format!(
-            "{}\nSignal: SIGSEGV (11)\nPID: {}\nBacktrace:\n  0 fake frame\nplugin-op: \
+            "{}\nSignal: {signal}\nPID: {}\nBacktrace:\n  0 fake frame\nplugin-op: \
              plugin.scan {path}\n",
             summoner_proto::host_names::CRASH_BANNER,
             std::process::id()
         );
-        // (N3): the `--crash-log` folder when given, else host's fallback, `$HOME/Library/Logs`.
-        let dir = CRASH_LOG.get().cloned().or_else(|| {
+        // (N3): the `--crash-log` folder when given, else host's fallback on unix, `$HOME/Library/Logs`.
+        let dir = CRASH_LOG.get().cloned();
+        #[cfg(unix)]
+        let dir = dir.or_else(|| {
             std::env::var_os("HOME")
                 .filter(|h| !h.is_empty())
                 .map(|h| std::path::Path::new(&h).join("Library/Logs"))
@@ -4228,7 +4229,6 @@ mod scan_mode {
     }
 
     /// The end, if it is due at `at`.
-    #[cfg_attr(windows, allow(unused_variables))]
     fn act(end: &End, at: Phase, path: &str) {
         match end {
             End::Exit(n, p) if *p == at => {
@@ -4243,7 +4243,6 @@ mod scan_mode {
             End::Hang(p) if *p == at => loop {
                 std::thread::sleep(Duration::from_secs(1));
             },
-            #[cfg(unix)]
             End::CrashLog(p) if *p == at => crash_log(path),
             _ => {}
         }

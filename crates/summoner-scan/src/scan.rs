@@ -80,9 +80,11 @@ const POLL_MS: i32 = 50;
 pub struct Captured {
     /// At most [`STDERR_CAP`] bytes: everything, or the head, the marker and the tail.
     pub bytes: Vec<u8>,
-    /// Every byte read, kept or cut.
+    /// Every byte written, kept or cut.
     pub total: u64,
-    /// True when bytes were cut (the marker is in `bytes`).
+    /// True when bytes were cut (the marker is in `bytes`). On Windows also when the child wrote faster than its stderr
+    /// was read and the pump dropped some: where they stood is not known, so the marker is between the head and the
+    /// tail, or at the end when the head was not full.
     pub cut: bool,
     /// True when the source was still open when the capture was taken (no EOF within [`STDERR_GRACE`]).
     pub open: bool,
@@ -106,6 +108,29 @@ impl Captured {
     /// The bytes as text (lossy: a plugin's stderr need not be UTF-8).
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.bytes).into_owned()
+    }
+
+    /// Count `dropped` bytes of a stderr capture that never reached the reader, as bytes cut. The mutation check
+    /// `mutant_scan_dropped_silent` (never in a normal build) says nothing of them.
+    #[cfg(any(windows, test))]
+    fn count_dropped(&mut self, dropped: u64) {
+        if dropped == 0 || cfg!(mutant_scan_dropped_silent) {
+            return;
+        }
+        let at = HEAD.min(self.bytes.len());
+        // What the marker replaces: the marker already there, or the bytes that must go to make room for one.
+        let old = if self.cut {
+            let end = b" cut here]\n";
+            let mut w = self.bytes[at..].windows(end.len());
+            w.position(|w| w == end).map_or(0, |p| p + end.len())
+        } else {
+            (self.bytes.len() + MARKER_ROOM).saturating_sub(STDERR_CAP)
+        };
+        self.total += dropped;
+        let kept = (self.bytes.len() - old) as u64;
+        self.bytes
+            .splice(at..at + old, marker(self.total - kept).into_bytes());
+        self.cut = true;
     }
 }
 
@@ -1328,10 +1353,21 @@ impl ScanSupervisor {
         // group is counted and goes now, then the leader is reaped (and only then can its id be reused).
         report.leftovers = crate::group::leftovers(&leader);
         report.sweep = Some(leader.kill_group());
+        // Windows: the leader's handle also counts the stderr bytes its pump dropped, and the count is final only once
+        // the stderr thread has ended, so it is reaped after that (the process has ended and its job is gone; a held
+        // handle keeps only the id from being used again).
+        #[cfg(windows)]
+        let mut kept = None;
         let exit = if outer {
             reap_later(leader, self.cfg.names);
             None
         } else {
+            #[cfg(windows)]
+            {
+                kept = Some(leader);
+                None
+            }
+            #[cfg(not(windows))]
             Some(leader.reap().map_err(|e| format!("reap {pid}: {e}"))?)
         };
         reaped.store(true, Ordering::Release);
@@ -1351,6 +1387,14 @@ impl ScanSupervisor {
             let _ = waiter.join();
         } // else detached: it ends when the leader does
         report.stderr = err_thread.join().unwrap_or_default();
+        #[cfg(windows)]
+        let exit = match kept {
+            Some(leader) => {
+                report.stderr.count_dropped(leader.stderr_dropped());
+                Some(leader.reap().map_err(|e| format!("reap {pid}: {e}"))?)
+            }
+            None => exit,
+        };
         report.escapees = tree.escapees(pgid);
         report.elapsed = exited_at
             .unwrap_or_else(Instant::now)
@@ -2153,6 +2197,37 @@ mod tests {
             assert!(c.bytes.ends_with(&data[data.len() - keep..]), "the tail");
             let m = marker(10_000 - 256 - keep as u64);
             assert_eq!(&c.bytes[256..256 + m.len()], m.as_bytes(), "chunk {chunk}");
+        }
+    }
+
+    /// Bytes that never reached the reader (Windows' pump drops them when the child is too fast) count as cut: in one
+    /// marker with those the cap cut, within the cap.
+    #[test]
+    fn dropped_bytes_are_counted_as_cut() {
+        let data: Vec<u8> = (0..200_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+        for n in [0, 10, HEAD + 5, STDERR_CAP - 3, STDERR_CAP, 200_000] {
+            let mut b = Bounded::stderr();
+            b.push(&data[..n]);
+            let whole = b.finish(false);
+            let mut c = whole.clone();
+            c.count_dropped(0);
+            assert_eq!(c, whole);
+            c.count_dropped(1_234_567);
+            assert!(c.cut && c.bytes.len() <= STDERR_CAP, "{n}");
+            assert_eq!(c.total, n as u64 + 1_234_567);
+            let at = HEAD.min(n);
+            assert_eq!(&c.bytes[..at], &data[..at], "{n}: the head");
+            let t = c.text();
+            assert_eq!(t.matches("stderr cut here]").count(), 1, "{n}");
+            let said: u64 = t[at + 2..].split(' ').next().unwrap().parse().unwrap();
+            let kept = c.bytes.len() - marker(said).len();
+            assert_eq!(
+                said,
+                c.total - kept as u64,
+                "{n}: the number is the bytes gone"
+            );
+            let tail = &c.bytes[at + marker(said).len()..];
+            assert!(data[..n].ends_with(tail), "{n}: the tail");
         }
     }
 
