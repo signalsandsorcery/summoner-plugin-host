@@ -29,7 +29,7 @@ summoner-testproc = { path = "crates/summoner-testproc" }
 summoner-host = { path = "crates/summoner-host" }
 orrery-time = "0.4.0"
 runecraft-contracts = "0.4.1"
-runecraft-ipc = "0.4.1"
+runecraft-ipc = "0.4.3"
 runecraft-log = "0.4.1"
 runecraft-rt = "0.4.1"
 libc = "0.2"

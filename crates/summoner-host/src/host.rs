@@ -71,6 +71,8 @@ pub struct Shared {
     /// `editor.closed` events sent (every close the child makes, an unload's included): `--counters`.
     pub editor_closed_sent: AtomicU64,
     pub editor_guard_restored: AtomicU64,
+    /// The audio workgroup hub shared by the mach channel thread and non-render chain threads.
+    pub workgroup: Arc<crate::mach::WorkgroupHub>,
     /// The child page's bytes a refused wire left unwired (`--counters`).
     pub page_unwired: AtomicU64,
     /// Request `corr` keys ignored (not the log's grammar), and `log.set`s applied and refused (`--counters`).
@@ -87,6 +89,7 @@ impl Shared {
             param_edit_receipts: AtomicBool::new(false),
             page: Mutex::new(None),
             chains: Mutex::new(BTreeMap::new()),
+            workgroup: Arc::new(crate::mach::WorkgroupHub::new()),
             empty_sets: AtomicU64::new(0),
             page_unwired: AtomicU64::new(0),
             corr_ignored: AtomicU64::new(0),
@@ -1491,6 +1494,7 @@ fn load(
         sh.opts.noalloc_blocks,
         render,
         fans,
+        Arc::clone(&sh.workgroup),
     ));
     c.reported_latency.store(latency, Ordering::Relaxed);
     {

@@ -333,6 +333,8 @@ pub struct Chain {
     /// on Windows, its event shared by every group; slot 0, the shared word, on unix). The thread waits on the
     /// endpoint of the group it reads, so an unpark into another group needs nothing new.
     fans: Option<summoner_rt::HubEndpoints>,
+    /// Process-lifetime audio workgroup hub (non-render chain threads join the latest generation).
+    workgroup: Arc<crate::mach::WorkgroupHub>,
     /// The slots' records in the wired arena (the chain thread reads each slot's atomics and plugin every block).
     pub slots: runecraft_rt::arena::ArenaSlice<SlotEntry>,
     pub procs: runecraft_rt::rt_lock::WiredLock<Procs>,
@@ -414,6 +416,7 @@ impl Chain {
         noalloc_blocks: u32,
         render: bool,
         fans: Option<summoner_rt::HubEndpoints>,
+        workgroup: Arc<crate::mach::WorkgroupHub>,
     ) -> Chain {
         let initial_group = u64::from(region.group().load(Ordering::Acquire).min(3));
         let c = Chain {
@@ -423,6 +426,7 @@ impl Chain {
             region,
             page,
             fans,
+            workgroup,
             slots: {
                 let n = slots.len();
                 let mut it = slots.into_iter();
@@ -1014,6 +1018,7 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
     let mut done = r.ack().load(Ordering::Acquire);
     let mut woke = false;
     let mut applied_routing = u64::MAX;
+    let mut wg = crate::mach::ChainWorkgroup::new();
     loop {
         let routing = c.routing.load(Ordering::Acquire);
         let g = (routing & GROUP_BITS) as usize;
@@ -1021,7 +1026,11 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
         let seq = r.seq().load(Ordering::Acquire);
         answer_ping(r);
         if c.stop.load(Ordering::SeqCst) {
+            wg.leave(&c.page);
             return s.stats.to_vec();
+        }
+        if !c.render {
+            wg.sync(&c.workgroup, &c.page);
         }
         if seq > done {
             if woke && c.stats {

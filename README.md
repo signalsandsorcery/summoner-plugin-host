@@ -289,7 +289,7 @@ What Summoner deliberately doesn't do:
 
 - **IPC hop latency:** out-of-process block exchange adds one block of latency relative to in-process hosting.
 - **One thread per chain:** each active chain runs on its own realtime thread (be mindful of OS thread and MMCSS limits when hosting many concurrent chains).
-- **macOS AudioWorkgroups:** `summoner-sys::workgroup` wraps `os_workgroup_create_with_port` and `os_workgroup_join`, but `runecraft-ipc 0.4.1` does not yet expose a public raw Mach port accessor on `MachSend` (and `summoner-host` is `#![forbid(unsafe_code)]`). Chain threads currently run under time-constraint scheduling and count workgroup fallbacks.
+- **macOS AudioWorkgroups:** `summoner-host` creates the workgroup via `Workgroup::from_port` (using `runecraft-ipc`'s `MachSend::as_raw_port`) and joins non-render chain threads to the latest workgroup generation, leaving the previous group on updates and shutdown and counting `P_WG_JOINED` / `P_WG_FALLBACKS`. Stand-in ports that name no workgroup and failed joins fall back to time-constraint scheduling with counted `P_WG_FALLBACKS`.
 - **VST3 MIDI:** forwarding currently covers standard channel messages; MPE and factory preset enumeration are planned.
 
 ## Trademarks
