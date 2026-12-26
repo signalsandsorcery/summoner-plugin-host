@@ -1,9 +1,9 @@
 //! The mach channel thread: workgroup ports arrive here as mach messages carrying the `workgroup.attach` token.
 //!
-//! Joining a workgroup needs `os_workgroup_create_with_port` / `os_workgroup_join`, which the pinned FFI crate does
-//! not wrap. In the lab the port is the supervisor's stand-in (no device), which cannot be made into a workgroup
-//! either; so each chain thread counts as a time-constraint-only fallback (a counted defect) and `joined` is false.
-//! The real join is still open.
+//! `summoner-sys::workgroup` wraps `os_workgroup_create_with_port` and `os_workgroup_join`, but the pinned
+//! `runecraft-ipc 0.4.1` keeps `MachSend::raw` `pub(crate)` and this crate enforces `#![forbid(unsafe_code)]`.
+//! Until `runecraft-ipc` exposes a public raw-port accessor (and the host application supplies a device workgroup
+//! port), each chain thread counts as a time-constraint-only fallback and `joined` stays false.
 use crate::host::Shared;
 use crate::wire;
 use runecraft_ipc::bridge::MachReceive;

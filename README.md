@@ -285,6 +285,13 @@ What Summoner deliberately doesn't do:
 - **No project model.** It doesn't decide which plugins to load or where state is saved. It hands you the bytes.
 - **No plugin authoring.** For writing plugins in Rust, crates such as nih-plug and clack already serve that well.
 
+### Current scope & limitations
+
+- **IPC hop latency:** out-of-process block exchange adds one block of latency relative to in-process hosting.
+- **One thread per chain:** each active chain runs on its own realtime thread (be mindful of OS thread and MMCSS limits when hosting many concurrent chains).
+- **macOS AudioWorkgroups:** `summoner-sys::workgroup` wraps `os_workgroup_create_with_port` and `os_workgroup_join`, but `runecraft-ipc 0.4.1` does not yet expose a public raw Mach port accessor on `MachSend` (and `summoner-host` is `#![forbid(unsafe_code)]`). Chain threads currently run under time-constraint scheduling and count workgroup fallbacks.
+- **VST3 MIDI:** forwarding currently covers standard channel messages; MPE and factory preset enumeration are planned.
+
 ## Trademarks
 
 VST is a registered trademark of Steinberg Media Technologies GmbH. Audio Unit is a trademark of Apple Inc. The VST3
