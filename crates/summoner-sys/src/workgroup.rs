@@ -1,10 +1,9 @@
-//! The audio workgroup (`os_workgroup`, libSystem, macOS 11+): the groundwork for the chain threads' workgroup join,
-//! NOT wired yet. The design: the host turns the mach port the host application sends into a workgroup with
-//! `os_workgroup_create_with_port(<name>, port)`, deallocates the port, keeps every workgroup for the process lifetime
-//! and bumps a generation; each chain thread, every loop iteration, leaves its old workgroup and `os_workgroup_join`s
-//! the current one when the generation moved, counting joined / fallbacks on the child page (a failed join is a
-//! counted fallback, never a silent one). This child cannot wire it until the host application can hand over a raw
-//! port; this module is what the wiring will call.
+//! The audio workgroup (`os_workgroup`, libSystem, macOS 11+), wired by `summoner-host::mach` and
+//! `summoner-host::chain`. The host turns the mach port the host application sends into a workgroup with
+//! `os_workgroup_create_with_port(<name>, port)` (leaving port deallocation to `MachSend::drop`), keeps every workgroup
+//! for the process lifetime and bumps a generation; each non-render chain thread, every loop iteration, leaves its old
+//! workgroup and `os_workgroup_join`s the current one when the generation moved, counting joined / fallbacks on the
+//! child page (a failed join is a counted fallback, never a silent one).
 //!
 //! The C surface is declared here from the SDK headers (`os/workgroup_object.h`, `os/workgroup_parallel.h`,
 //! `os/workgroup_base.h`, `os/object.h`, `mach/mach_port.h`); nothing is compiled.

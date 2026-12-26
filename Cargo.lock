@@ -244,9 +244,9 @@ dependencies = [
 
 [[package]]
 name = "runecraft-ipc"
-version = "0.4.1"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "314b75261d30a1bfd42b8b9db0180db7583c0957629f000c79b138f79117508c"
+checksum = "301260aa3e38c8f5069da8ed76178010c875e25717a668bb8f02cfb363c57401"
 dependencies = [
  "libc",
  "runecraft-rt",
