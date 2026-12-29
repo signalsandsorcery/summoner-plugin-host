@@ -81,6 +81,253 @@ impl MidiEvent {
     }
 }
 
+/// Rounds a requested block size up to a multiple of 32 frames (minimum 32, maximum 8,192), for host setup helpers
+/// configuring plugins.
+#[inline]
+pub const fn round_max_frames(frames: usize) -> usize {
+    let min = if frames < 32 { 32 } else { frames };
+    let rounded = min.div_ceil(32) * 32;
+    if rounded > 8192 { 8192 } else { rounded }
+}
+
+/// One sample-accurate parameter change for a single slot: 0-based parameter `index`, normalized `value` (`0.0..=1.0`),
+/// and 0-indexed frame `offset` within the current audio block.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ParamChange {
+    /// The slot-local parameter index.
+    pub index: u32,
+    /// The normalized parameter value (`0.0..=1.0`).
+    pub value: f32,
+    /// The 0-indexed sample frame offset within the current block.
+    pub offset: u32,
+}
+
+impl runecraft_rt::arena::RtMem for ParamChange {}
+const _: () = {
+    runecraft_rt::arena::assert_rt_mem::<f32>();
+};
+
+impl ParamChange {
+    /// A parameter change at frame offset `0`.
+    #[inline]
+    pub const fn new(index: u32, value: f32) -> ParamChange {
+        ParamChange {
+            index,
+            value,
+            offset: 0,
+        }
+    }
+
+    /// A parameter change at 0-indexed frame `offset` within the current block.
+    #[inline]
+    pub const fn at(index: u32, value: f32, offset: u32) -> ParamChange {
+        ParamChange {
+            index,
+            value,
+            offset,
+        }
+    }
+}
+
+/// The dimension of an MPE or per-note expression event.
+#[repr(u16)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NoteExpressionKind {
+    /// Per-note linear gain (`0.0..=4.0`, where `1.0` is unity `0 dB`).
+    #[default]
+    Volume = 0,
+    /// Per-note stereo pan (`0.0` left, `0.5` center, `1.0` right).
+    Pan = 1,
+    /// Per-note tuning offset in semitones (`-120.0..=120.0`, `0.0` centered).
+    Tuning = 2,
+    /// Per-note vibrato depth (`0.0..=1.0`).
+    Vibrato = 3,
+    /// Per-note expression level (`0.0..=1.0`).
+    Expression = 4,
+    /// Per-note brightness / MPE timbre (`0.0..=1.0`).
+    Brightness = 5,
+    /// Per-note pressure / MPE aftertouch (`0.0..=1.0`).
+    Pressure = 6,
+}
+
+impl NoteExpressionKind {
+    /// The wire code of this expression kind.
+    #[inline]
+    pub const fn code(self) -> u16 {
+        self as u16
+    }
+
+    /// Decodes a wire code (`None` for an unknown code).
+    #[inline]
+    pub const fn from_code(code: u16) -> Option<NoteExpressionKind> {
+        match code {
+            0 => Some(NoteExpressionKind::Volume),
+            1 => Some(NoteExpressionKind::Pan),
+            2 => Some(NoteExpressionKind::Tuning),
+            3 => Some(NoteExpressionKind::Vibrato),
+            4 => Some(NoteExpressionKind::Expression),
+            5 => Some(NoteExpressionKind::Brightness),
+            6 => Some(NoteExpressionKind::Pressure),
+            _ => None,
+        }
+    }
+}
+
+/// One MPE or per-note expression event in a block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoteExpression {
+    /// The 0-indexed frame offset within the current block.
+    pub offset: u32,
+    /// Which per-note dimension is modulated.
+    pub kind: NoteExpressionKind,
+    /// The MIDI channel (`0..16`, or `0xff` for wildcard).
+    pub channel: u8,
+    /// The MIDI note key (`0..128`, or `0xff` for wildcard).
+    pub key: u8,
+    /// An explicit voice/note identifier (`-1` when addressed by `(channel, key)`).
+    pub note_id: i32,
+    /// The expression value.
+    pub value: f64,
+}
+
+impl Default for NoteExpression {
+    fn default() -> NoteExpression {
+        NoteExpression {
+            offset: 0,
+            kind: NoteExpressionKind::Volume,
+            channel: 0,
+            key: 0,
+            note_id: -1,
+            value: 0.0,
+        }
+    }
+}
+
+impl runecraft_rt::arena::RtMem for NoteExpression {}
+const _: () = {
+    runecraft_rt::arena::assert_rt_mem::<i32>();
+    runecraft_rt::arena::assert_rt_mem::<f64>();
+};
+
+impl NoteExpression {
+    /// A per-note expression addressed by `(channel, key)` (`note_id = -1`) at frame `offset`.
+    #[inline]
+    pub const fn new(
+        offset: u32,
+        kind: NoteExpressionKind,
+        channel: u8,
+        key: u8,
+        value: f64,
+    ) -> NoteExpression {
+        NoteExpression {
+            offset,
+            kind,
+            channel,
+            key,
+            note_id: -1,
+            value,
+        }
+    }
+
+    /// A per-note expression carrying an explicit `note_id` at frame `offset`.
+    #[inline]
+    pub const fn with_note_id(
+        offset: u32,
+        kind: NoteExpressionKind,
+        channel: u8,
+        key: u8,
+        note_id: i32,
+        value: f64,
+    ) -> NoteExpression {
+        NoteExpression {
+            offset,
+            kind,
+            channel,
+            key,
+            note_id,
+            value,
+        }
+    }
+}
+
+/// The maximum payload length in bytes of one bounded SysEx packet.
+pub const MAX_SYSEX_BYTES: usize = 256;
+
+/// One bounded SysEx message scheduled at a 0-indexed frame `offset` within a block.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SysExPacket {
+    /// The 0-indexed frame offset within the current block.
+    pub offset: u32,
+    /// How many bytes of `data` are active (`0..=MAX_SYSEX_BYTES`).
+    pub len: u16,
+    /// The bounded SysEx payload bytes.
+    pub data: [u8; MAX_SYSEX_BYTES],
+}
+
+impl Default for SysExPacket {
+    fn default() -> SysExPacket {
+        SysExPacket {
+            offset: 0,
+            len: 0,
+            data: [0u8; MAX_SYSEX_BYTES],
+        }
+    }
+}
+
+impl runecraft_rt::arena::RtMem for SysExPacket {}
+const _: () = {
+    runecraft_rt::arena::assert_rt_mem::<u16>();
+    runecraft_rt::arena::assert_rt_mem::<[u8; MAX_SYSEX_BYTES]>();
+};
+
+impl SysExPacket {
+    /// Copies `bytes` (truncated to [`MAX_SYSEX_BYTES`]) into a fixed-capacity packet at `offset`.
+    #[inline]
+    pub fn from_bytes(offset: u32, bytes: &[u8]) -> SysExPacket {
+        let n = bytes.len().min(MAX_SYSEX_BYTES);
+        let mut data = [0u8; MAX_SYSEX_BYTES];
+        data[..n].copy_from_slice(&bytes[..n]);
+        SysExPacket {
+            offset,
+            len: n as u16,
+            data,
+        }
+    }
+
+    /// The active SysEx payload slice.
+    #[inline]
+    pub fn payload(&self) -> &[u8] {
+        &self.data[..usize::from(self.len).min(MAX_SYSEX_BYTES)]
+    }
+}
+
+/// Extended per-block inputs passed alongside [`Block`] to [`Dsp::process_extended`]: auxiliary sidechain inputs,
+/// sample-accurate [`ParamChange`]s (sorted by `offset`), per-note [`NoteExpression`]s (sorted by `offset`), and
+/// bounded [`SysExPacket`]s (sorted by `offset`).
+#[derive(Clone, Copy, Default)]
+pub struct BlockExt<'a> {
+    /// Auxiliary (sidechain) input channel buffers, each at least `block.frames` long.
+    pub aux_inputs: &'a [runecraft_rt::arena::ArenaSlice<f32>],
+    /// Sample-accurate intra-block parameter changes for this slot, sorted by `offset`.
+    pub params: &'a [ParamChange],
+    /// Per-note MPE expression events, sorted by `offset`.
+    pub note_expressions: &'a [NoteExpression],
+    /// Bounded SysEx packets, sorted by `offset`.
+    pub sysex: &'a [SysExPacket],
+}
+
+impl BlockExt<'_> {
+    /// Empty extended inputs (used when [`Dsp::process`] is called directly).
+    pub const EMPTY: BlockExt<'static> = BlockExt {
+        aux_inputs: &[],
+        params: &[],
+        note_expressions: &[],
+        sysex: &[],
+    };
+}
+
 /// The block a [`Dsp`] processes in place: `frames` frames of every buffer channel (at least 2; inputs copied in,
 /// the rest zero), the block's MIDI sorted by offset (stable), and the transport.
 pub struct Block<'a> {
@@ -437,7 +684,7 @@ pub trait Plugin: Send + Sync {
     }
 }
 
-/// The state blob's format of a slot's state (`format` 3 builtin, 1 vst3, 2 au).
+/// The state blob's format of a slot's state (`format` 3 builtin, 1 vst3, 2 au, 4 clap).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StateKind {
@@ -447,6 +694,8 @@ pub enum StateKind {
     Vst3,
     /// An AU ClassInfo plist (`format` 2).
     Au,
+    /// A CLAP opaque state stream (`format` 4).
+    Clap,
 }
 
 /// A slot's state as chunks: `None` absent. `second` is the vst3 controller chunk only.
@@ -712,18 +961,33 @@ pub const RESTART_WATCH_POLL: std::time::Duration = std::time::Duration::from_mi
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Io {
-    /// The input channels it takes.
+    /// The main input channels it takes.
     pub inputs: u32,
-    /// The output channels it writes.
+    /// The main output channels it writes.
     pub outputs: u32,
+    /// The auxiliary (sidechain) input channels it takes (`0` when absent).
+    pub aux_inputs: u32,
 }
 
 impl Io {
-    /// A value of these fields. The struct is `#[non_exhaustive]`: a field added later is optional and starts
-    /// at its default here.
+    /// A value of main `inputs` and `outputs` (`aux_inputs` defaults to `0`).
     #[inline]
     pub fn new(inputs: u32, outputs: u32) -> Io {
-        Io { inputs, outputs }
+        Io {
+            inputs,
+            outputs,
+            aux_inputs: 0,
+        }
+    }
+
+    /// Main `inputs` and `outputs` plus `aux_inputs` auxiliary (sidechain) channels.
+    #[inline]
+    pub const fn with_aux(inputs: u32, outputs: u32, aux_inputs: u32) -> Io {
+        Io {
+            inputs,
+            outputs,
+            aux_inputs,
+        }
     }
 }
 
@@ -732,6 +996,7 @@ impl Io {
     pub const STEREO: Io = Io {
         inputs: 2,
         outputs: 2,
+        aux_inputs: 0,
     };
 }
 
@@ -754,6 +1019,14 @@ pub trait Dsp: Send {
     /// One block in place. `false`: the plugin failed it (a C++ exception caught at a format's boundary, say): the
     /// host makes the block THREW and silent, with no unwinding on the chain thread.
     fn process(&mut self, block: &mut Block<'_>) -> bool;
+    /// One block in place with extended inputs (auxiliary sidechain channels, sample-accurate [`ParamChange`]s,
+    /// MPE [`NoteExpression`]s, and bounded [`SysExPacket`]s). By default applies `ext.params` via no-op and delegates
+    /// to [`Dsp::process`]; formats override this so intra-block parameter ramps, expressions, SysEx, and sidechain
+    /// buses are processed sample-accurately.
+    fn process_extended(&mut self, block: &mut Block<'_>, ext: &BlockExt<'_>) -> bool {
+        let _ = ext;
+        self.process(block)
+    }
     /// On the message thread, while the host holds this `Dsp` out of the chain (the slot passes audio through):
     /// re-activate it so a changed latency is applied. `Err` with why; the host puts it back either way.
     fn reactivate(&mut self) -> Result<(), Error> {

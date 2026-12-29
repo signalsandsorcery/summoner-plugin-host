@@ -25,7 +25,7 @@ inline void fill_note_off(const summoner_vst3_note& n, Steinberg::Vst::Event& e)
     e.noteOff.channel = n.channel;
     e.noteOff.pitch = n.pitch;
     e.noteOff.velocity = n.velocity;
-    e.noteOff.noteId = -1;
+    e.noteOff.noteId = n.note_id;
     e.noteOff.tuning = 0.0f;
 }
 
@@ -48,14 +48,14 @@ void fill_event(const summoner_vst3_note& n, Steinberg::Vst::Event& e) noexcept 
         e.noteOn.tuning = 0.0f;
         e.noteOn.velocity = n.velocity;
         e.noteOn.length = 0;
-        e.noteOn.noteId = -1;
+        e.noteOn.noteId = n.note_id;
         break;
     case SUMMONER_VST3_POLY_PRESSURE:
         e.type = Event::kPolyPressureEvent;
         e.polyPressure.channel = n.channel;
         e.polyPressure.pitch = n.pitch;
         e.polyPressure.pressure = n.velocity;
-        e.polyPressure.noteId = -1;
+        e.polyPressure.noteId = n.note_id;
         break;
     case SUMMONER_VST3_LEGACY_CC:
         e.type = Event::kLegacyMIDICCOutEvent;
@@ -69,4 +69,31 @@ void fill_event(const summoner_vst3_note& n, Steinberg::Vst::Event& e) noexcept 
         fill_note_off(n, e);
         break;
     }
+}
+
+inline void fill_note_expr(const summoner_vst3_note_expr& nx, Steinberg::Vst::Event& e) noexcept {
+    using Steinberg::Vst::Event;
+    std::memset(&e, 0, sizeof(Event));
+    e.busIndex = 0;
+    e.sampleOffset = nx.offset;
+    e.flags = 0;
+    e.ppqPosition = 0;
+    e.type = Event::kNoteExpressionValueEvent;
+    e.noteExpressionValue.typeId = nx.type_id;
+    e.noteExpressionValue.noteId = nx.note_id;
+    e.noteExpressionValue.value = nx.value;
+}
+
+inline void fill_sysex(const summoner_vst3_sysex& sx, Steinberg::Vst::Event& e) noexcept {
+    using Steinberg::Vst::DataEvent;
+    using Steinberg::Vst::Event;
+    std::memset(&e, 0, sizeof(Event));
+    e.busIndex = 0;
+    e.sampleOffset = sx.offset;
+    e.flags = 0;
+    e.ppqPosition = 0;
+    e.type = Event::kDataEvent;
+    e.data.size = sx.size;
+    e.data.type = DataEvent::kMidiSysEx;
+    e.data.bytes = sx.bytes;
 }

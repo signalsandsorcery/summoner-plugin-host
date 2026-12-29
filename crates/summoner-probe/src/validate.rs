@@ -17,7 +17,7 @@ use summoner_format_vst3::desc::{AUDIO_MODULE_CLASS, class_id_hex, parse_class_i
 use summoner_proc::{Block, Chunks, MidiEvent, Plugin, SetOutcome, StateKind, Transport};
 #[cfg(test)]
 use summoner_proto::plugin::AuClass;
-use summoner_proto::plugin::{ScanClass, ScanSource, Vst3Class};
+use summoner_proto::plugin::{ClapClass, ScanClass, ScanSource, Vst3Class};
 use summoner_proto::state_blob::{self as sasp, Blob};
 use summoner_sys::bundle::{Bundle, Format};
 
@@ -167,6 +167,46 @@ pub fn discover_au(b: &Bundle) -> Result<Vec<ScanClass>, crate::Error> {
     crate::platform::discover_au(b).map_err(crate::Error::from)
 }
 
+// ---- CLAP -------------------------------------------------------------------------------------------------------
+
+/// One `.clap` bundle or shared library's CLAP plugin descriptors, raw, from `"clap.plugin-factory"`.
+pub fn discover_clap(b: &Bundle) -> Result<Vec<ScanClass>, crate::Error> {
+    discover_clap_why(b).map_err(crate::Error::from)
+}
+
+fn discover_clap_why(b: &Bundle) -> Result<Vec<ScanClass>, String> {
+    use summoner_sys::clap::Module;
+    let m = Arc::new(Module::open(b).map_err(String::from)?);
+    let mut seen_ids = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for d in m.descriptors() {
+        if summoner_proto::codec::check_clap_id(&d.id).is_err() || !seen_ids.insert(d.id.clone()) {
+            continue;
+        }
+        let (instantiated, inputs, outputs) = match Module::create(&m, &d.id) {
+            Ok(inst) => {
+                let ports = inst.ports();
+                drop(inst);
+                (true, Some(ports.main_inputs), Some(ports.main_outputs))
+            }
+            Err(_) => (false, None, None),
+        };
+        let mut msg = ClapClass::default();
+        msg.path = b.path().display().to_string();
+        msg.bundle_mtime_ms = mtime_ms(b.path());
+        msg.clap_id = d.id;
+        msg.name = d.name;
+        msg.vendor = d.vendor;
+        msg.version = d.version;
+        msg.features = d.features;
+        msg.instantiated = Some(instantiated);
+        msg.inputs = inputs;
+        msg.outputs = outputs;
+        out.push(ScanClass::Clap(msg));
+    }
+    Ok(out)
+}
+
 // ---- What validation loads ---------------------------------------------------------------------------------------
 
 /// One class to validate: its display name (what a failure's detail names), whether it is an instrument (no inputs,
@@ -185,6 +225,7 @@ enum Load {
         path: String,
         codes: [u32; 3],
     },
+    Clap(summoner_format_clap::desc::Description),
 }
 
 /// What a class is to validation, or `None` when it is not validated (not an Audio Module class, not instantiated,
@@ -242,6 +283,32 @@ pub fn target(c: &ScanClass) -> Option<Target> {
                 name,
             })
         }
+        ScanClass::Clap(cl) => {
+            if cl.instantiated == Some(false) {
+                return None;
+            }
+            summoner_proto::codec::check_clap_id(&cl.clap_id).ok()?;
+            let trimmed = cl.name.trim();
+            let name = if trimmed.is_empty() {
+                cl.clap_id.clone()
+            } else {
+                trimmed.to_string()
+            };
+            let instrument = cl
+                .features
+                .iter()
+                .any(|f| f.trim().eq_ignore_ascii_case("instrument"));
+            Some(Target {
+                key: cl.clap_id.clone(),
+                instrument,
+                load: Load::Clap(summoner_format_clap::desc::Description::new(
+                    name.clone(),
+                    cl.path.clone(),
+                    cl.clap_id.clone(),
+                )),
+                name,
+            })
+        }
         // A format a later codec names: this host does not validate it.
         _ => None,
     }
@@ -262,6 +329,9 @@ pub fn validate(t: &Target, _format: Format, steps: &dyn Step) -> Result<(), (Re
         // By the bundle's path and the entry's codes (all three codes, never the first entry).
         Load::Au { name, path, codes } => crate::platform::load_au(name, path, *codes, ch_in)
             .map_err(|e| (Reason::Instantiate, e))?,
+        Load::Clap(d) => Arc::new(
+            summoner_format_clap::load(d, ch_in, 2).map_err(|e| (Reason::Instantiate, e.into()))?,
+        ),
     };
     steps.step("prepare");
     let mut dsp = plugin.prepare(RATE, FRAMES);
@@ -310,6 +380,9 @@ fn state_round_trip(p: &dyn Plugin) -> Result<(), String> {
         StateKind::Au => sasp::encode(&Blob::Au {
             plist: c.first.as_deref().unwrap_or_default(),
         }),
+        StateKind::Clap => sasp::encode(&Blob::Clap {
+            state: c.first.as_deref().unwrap_or_default(),
+        }),
         // A state kind a later host names: this check does not frame it.
         _ => return Err("a state kind this check does not frame".into()),
     }
@@ -321,6 +394,7 @@ fn state_round_trip(p: &dyn Plugin) -> Result<(), String> {
             controller,
         } => (component, controller),
         Blob::Au { plist } => (Some(plist), None),
+        Blob::Clap { state } => (Some(state), None),
         // A blob form a later codec names: not one this host applies.
         _ => return Err("the state decodes as a blob form this host does not apply".into()),
     };

@@ -375,6 +375,11 @@ pub(crate) fn bundle_executable(bundle: &Path, images: &[Image]) -> bool {
     if cfg!(mutant_images_any_executable) {
         return true;
     }
+    if bundle.extension().is_some_and(|ext| ext == "clap")
+        && let Ok(expected) = identity_without_links(bundle)
+    {
+        return images.iter().any(|image| image.backing == Some(expected));
+    }
     let Some(stem) = bundle.file_stem().and_then(|stem| stem.to_str()) else {
         return false;
     };

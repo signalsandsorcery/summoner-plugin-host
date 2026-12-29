@@ -1953,6 +1953,7 @@ fn load(sh: &Arc<Shared>, w: &Writer, key: u64, m: codec::ChainLoad, objs: Vec<t
         max_frames: m.max_frames,
         ch_in: m.ch_in,
         ch_out: m.ch_out,
+        aux_in_channels: m.aux_in_channels,
         max_midi: m.max_midi,
         max_params: m.max_params,
         tap_slot: m.tap_slot,
@@ -4357,7 +4358,7 @@ mod scan_mode {
                             msg.protocol = protocol;
                             msg.child_id = m.child_id;
                             msg.host = "fake".into();
-                            msg.formats = vec!["VST3".into(), "AudioUnit".into()];
+                            msg.formats = vec!["VST3".into(), "AudioUnit".into(), "CLAP".into()];
                             msg.mach_slot0 = false;
                             msg.wired_bytes = 0;
                             msg.unwired_bytes = 0;

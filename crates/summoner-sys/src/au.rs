@@ -50,8 +50,8 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 use std::sync::{Arc, Mutex};
 
-/// The most channels a bus carries here (the lab's chains are stereo).
-pub const MAX_CH: usize = 8;
+/// The most channels a bus carries here (up to 16 spatial audio channels).
+pub const MAX_CH: usize = 16;
 
 /// `kAudioUnitScope_Global`.
 pub const SCOPE_GLOBAL: u32 = 0;

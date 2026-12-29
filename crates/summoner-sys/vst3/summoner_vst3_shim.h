@@ -19,7 +19,7 @@ enum { SUMMONER_VST3_OK = 0, SUMMONER_VST3_FAILED = 1, SUMMONER_VST3_THREW = 2, 
    by the Rust side (crates/summoner-sys/src/vst3.rs SHIM_ABI) before any module is opened, so a hand-written extern block that
    drifted from this header fails loudly instead of being undefined behaviour. 2: `prepare` gained `offline`. 4:
    `summoner_vst3_param.units` / `unit_id`, `summoner_vst3_unit_count` / `_get` and `summoner_vst3_controller_get_param`. */
-#define SUMMONER_VST3_SHIM_ABI 4
+#define SUMMONER_VST3_SHIM_ABI 5
 int32_t summoner_vst3_shim_abi(void) SUMMONER_NOEXCEPT;
 
 typedef struct summoner_vst3_module summoner_vst3_module;
@@ -66,7 +66,21 @@ typedef struct {
     float velocity;
     int16_t control;
     int16_t value2;
+    int32_t note_id;
 } summoner_vst3_note;
+
+typedef struct {
+    int32_t offset;
+    uint32_t type_id;
+    int32_t note_id;
+    double value;
+} summoner_vst3_note_expr;
+
+typedef struct {
+    int32_t offset;
+    uint32_t size;
+    const uint8_t* bytes;
+} summoner_vst3_sysex;
 
 // The transport, already decoded by the host (which flags are valid is the host's call).
 typedef struct {
@@ -80,13 +94,19 @@ typedef struct {
 typedef struct {
     const float* const* inputs;  // num_inputs channels of the main input bus (may be 0)
     int32_t num_inputs;
+    const float* const* aux_inputs;  // num_aux_inputs channels of the auxiliary input bus (may be 0)
+    int32_t num_aux_inputs;
     float* const* outputs;  // num_outputs channels of the main output bus
     int32_t num_outputs;
     int32_t frames;
-    const summoner_vst3_point* points;  // sorted by id, stably (each id's points in offset order); at most max_points
+    const summoner_vst3_point* points;  // sorted by (id, offset), stably; at most max_points
     int32_t num_points;
     const summoner_vst3_note* notes;
     int32_t num_notes;
+    const summoner_vst3_note_expr* exprs;
+    int32_t num_exprs;
+    const summoner_vst3_sysex* sysex;
+    int32_t num_sysex;
     const summoner_vst3_transport* transport;
 } summoner_vst3_block;
 
@@ -109,16 +129,19 @@ void summoner_vst3_plugin_destroy(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 // The main buses after arranging them for (in_ch, out_ch): 0 when that bus does not exist; event input 0 / 1.
 int summoner_vst3_plugin_buses(summoner_vst3_plugin* p, int32_t in_ch, int32_t out_ch, int32_t* got_in, int32_t* got_out,
                           int32_t* has_events) SUMMONER_NOEXCEPT;
-// ABI 3: the bytes prepare needs at `rt` for max_points / max_notes (the parameter queues in and out, the events,
-// the output-value ring), laid out by the shim. The caller owns that memory (wired) for as long as the plugin.
-size_t summoner_vst3_rt_bytes(int32_t max_points, int32_t max_notes) SUMMONER_NOEXCEPT;
-// setupProcessing (32-bit; kOffline when offline != 0, a render set's slot; else kRealtime),
-// setActive (true), setProcessing (true); with room for max_points / max_notes, placed at `rt` (at least
-// summoner_vst3_rt_bytes, else SUMMONER_VST3_REFUSED with nothing placed; once placed, the record uses `rt` whatever the result;
-// the previous ring's values are flushed to the controller first). The mode is
-// kept for reactivate and every process call.
+// Main + optional auxiliary (sidechain) input bus arrangement.
+int summoner_vst3_plugin_buses_aux(summoner_vst3_plugin* p, int32_t in_ch, int32_t aux_in_ch, int32_t out_ch,
+                              int32_t* got_in, int32_t* got_aux_in, int32_t* got_out,
+                              int32_t* has_events) SUMMONER_NOEXCEPT;
+// Preferred symbolic sample size: 0 = kSample32, 1 = kSample64 (fallback when kSample32 is refused), -1 = neither.
+int32_t summoner_vst3_plugin_sample_size(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
+// ABI 5: the bytes prepare needs at `rt` for max_points / max_events, plus pre-allocated 64-bit channel scratch
+// (`f64_channels * max_frames` doubles + `f64_channels` pointers when `f64_channels > 0`).
+size_t summoner_vst3_rt_bytes(int32_t max_points, int32_t max_events, int32_t max_frames, int32_t f64_channels) SUMMONER_NOEXCEPT;
+// setupProcessing (kSample32, or kSample64 fallback when kSample32 is refused; kOffline when offline != 0, else kRealtime),
+// setActive (true), setProcessing (true); placed at `rt` (at least summoner_vst3_rt_bytes).
 int summoner_vst3_plugin_prepare(summoner_vst3_plugin* p, double rate, int32_t max_frames, int32_t max_points,
-                            int32_t max_notes, int32_t offline, void* rt, size_t rt_len) SUMMONER_NOEXCEPT;
+                            int32_t max_events, int32_t offline, void* rt, size_t rt_len) SUMMONER_NOEXCEPT;
 int summoner_vst3_plugin_release(summoner_vst3_plugin* p) SUMMONER_NOEXCEPT;
 /* setupProcessing(kRealtime, 32-bit, max_frames, rate) on an INACTIVE instance, nothing else: the host's
    placeholder setup at instantiation (44.1 kHz, 1024), kept because a real plugin's audio depends on it. */

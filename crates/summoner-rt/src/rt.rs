@@ -14,6 +14,10 @@ use std::sync::Arc;
 use summoner_proto::layout::*;
 // The musical clock's pure arithmetic lives in orrery-time; re-exported here so every caller keeps its path.
 pub use orrery_time::{Tempo, TimedMidi as MidiEvent, Transport, chase_frames};
+pub use summoner_proto::layout::{
+    MAX_DRY_LATENCY, NoteExpression, NoteExpressionKind, ParamChange, SysExEvent, SysExPacket,
+    dry_latency_for_rate,
+};
 // The counters are the callback's own (never shared with the child): std atomics, also under loom.
 use std::sync::atomic::AtomicU64;
 
@@ -478,9 +482,19 @@ struct Env {
     in_len: u32,
 }
 
-/// The longest delay of a monitor chain's plugins the dry signal follows, in frames (one second at 48 kHz): past it the
-/// dry signal is early by the rest.
-const MAX_DRY_LATENCY: usize = 48_000;
+/// Additional per-block inputs alongside audio channels and 3-byte [`MidiEvent`]s:
+/// auxiliary sidechain audio channels, sample-accurate [`ParamChange`]s, MPE [`NoteExpression`]s, and bounded [`SysExEvent`]s.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BlockEvents<'a> {
+    /// Optional auxiliary (sidechain) input channels for `[v.offset .. v.offset + v.len]`.
+    pub aux_in: &'a [&'a [f32]],
+    /// Sample-accurate intra-block parameter changes (`offset` relative to the block start `0..v.total`).
+    pub param_changes: &'a [ParamChange],
+    /// MPE / per-note expressions (`offset` relative to the block start `0..v.total`).
+    pub note_expressions: &'a [NoteExpression],
+    /// Bounded SysEx messages (`offset` relative to the block start `0..v.total`).
+    pub sysex: &'a [SysExEvent<'a>],
+}
 
 impl Env {
     const UNITY: Env = Env {
@@ -558,15 +572,17 @@ pub struct ChainState {
     started: bool,
     publishing: bool,
     staged_midi: u32,
-    /// FIFO: 2 channels × `cap` frames.
+    /// Channels tracked in `fifo` and `dry` (2 by default, up to [`MAX_CHANNELS`]).
+    channels: usize,
+    /// FIFO: `channels` × `cap` frames.
     fifo: Box<[f32]>,
     cap: usize,
     write: u64,
     read: u64,
     env: Env,
     /// Silence / dry ramp: the last emitted sample per channel and the ramp position.
-    last_out: [f32; 2],
-    ramp_from: [f32; 2],
+    last_out: [f32; MAX_CHANNELS as usize],
+    ramp_from: [f32; MAX_CHANNELS as usize],
     ramp_pos: u32,
     silent: bool,
     carry: MidiCarry,
@@ -593,10 +609,11 @@ pub struct ChainState {
     chase_stats: ChaseStats,
     #[cfg(loom)]
     mutant: Mutant,
-    /// The monitor chain's dry signal, 2 channels x `dry_cap` frames (empty on every other chain), so that the dry signal
+    /// The monitor chain's dry signal, `channels` x `dry_cap` frames (empty on every other chain), so that the dry signal
     /// that stands in for a late block is at the wet signal's place in the programme ([`ChainState::with_dry`]).
     dry: Box<[f32]>,
     dry_cap: usize,
+    max_dry_latency: usize,
     /// Frames written to `dry`.
     dry_write: u64,
     /// The dry signal's delay, in frames: the wet one's, the pipeline's (depth x B) and the plugins' own. It changes only
@@ -636,17 +653,19 @@ impl ChainState {
             started: false,
             publishing: false,
             staged_midi: 0,
+            channels: 2,
             fifo,
             cap,
             write: 0,
             read: 0,
             env: Env::UNITY,
-            last_out: [0.0; 2],
-            ramp_from: [0.0; 2],
+            last_out: [0.0; MAX_CHANNELS as usize],
+            ramp_from: [0.0; MAX_CHANNELS as usize],
             ramp_pos: 0,
             silent: false,
             dry: Box::default(),
             dry_cap: 0,
+            max_dry_latency: MAX_DRY_LATENCY,
             dry_write: 0,
             dry_delay: depth as usize * max_block,
             plugin_delay: 0,
@@ -667,15 +686,41 @@ impl ChainState {
         }
     }
 
-    /// Control side: this state with the monitor chain's dry line. A late block then crosses from the last emitted sample
-    /// to the dry signal, and back to the wet signal once the child has caught up, with no silence between; the dry
-    /// signal is delayed by the pipeline, so the programme keeps its place.
+    /// Control side: configures the FIFO (and dry line, if enabled) for `channels` audio channels (`1..=16`).
+    #[allow(clippy::disallowed_methods)] // control side: allocates the FIFO
+    pub fn with_channels(mut self, channels: usize) -> ChainState {
+        let ch = channels.clamp(1, MAX_CHANNELS as usize);
+        self.channels = ch;
+        self.fifo = runecraft_rt::os::prefaulted(0.0f32, ch * self.cap);
+        if self.dry_cap > 0 {
+            self.dry = runecraft_rt::os::prefaulted(0.0f32, ch * self.dry_cap);
+        }
+        self
+    }
+
+    /// Control side: this state with the monitor chain's dry line sized up to [`MAX_DRY_LATENCY`] (one second at
+    /// 384 kHz). A late block then crosses from the last emitted sample to the dry signal, and back to the wet signal
+    /// once the child has caught up, with no silence between; the dry signal is delayed by the pipeline, so the
+    /// programme keeps its place.
     #[allow(clippy::disallowed_methods)] // control side: allocates the line
-    pub fn with_dry(mut self) -> ChainState {
+    pub fn with_dry(self) -> ChainState {
+        self.with_dry_capacity(MAX_DRY_LATENCY)
+    }
+
+    /// Control side: [`ChainState::with_dry`] with dry-delay capacity dynamically scaled to one second at
+    /// `sample_rate` (`48_000..=384_000` frames).
+    #[allow(clippy::disallowed_methods)] // control side: allocates the line
+    pub fn with_dry_for_rate(self, sample_rate: f64) -> ChainState {
+        self.with_dry_capacity(dry_latency_for_rate(sample_rate))
+    }
+
+    #[allow(clippy::disallowed_methods)] // control side: allocates the line
+    fn with_dry_capacity(mut self, max_latency: usize) -> ChainState {
+        self.max_dry_latency = max_latency.clamp(1, MAX_DRY_LATENCY);
         // Depth 2's delay, one block, and the plugins' own delay.
-        self.dry_cap = 3 * self.max_block.max(1) + MAX_DRY_LATENCY;
+        self.dry_cap = 3 * self.max_block.max(1) + self.max_dry_latency;
         // Prefaulted, as the FIFO.
-        self.dry = runecraft_rt::os::prefaulted(0.0f32, 2 * self.dry_cap);
+        self.dry = runecraft_rt::os::prefaulted(0.0f32, self.channels * self.dry_cap);
         self
     }
 
@@ -804,8 +849,8 @@ impl ChainState {
             breaker: false,
         };
         self.silent = true;
-        self.last_out = [0.0; 2];
-        self.ramp_from = [0.0; 2];
+        self.last_out = [0.0; MAX_CHANNELS as usize];
+        self.ramp_from = [0.0; MAX_CHANNELS as usize];
         self.ramp_pos = 0;
     }
 
@@ -868,10 +913,16 @@ impl ChainState {
             n.min(self.cap - at),
             usize::from(cfg!(mutant_collect_no_wrap)),
         );
+        let ch_out = (r.geometry().ch_out as usize).max(1);
         for (c, plane) in self.fifo.chunks_exact_mut(self.cap).enumerate() {
-            let src = &slot.output(c.min(r.geometry().ch_out as usize - 1))[..n];
-            finite &= load_plane(&mut plane[at..at + k], &src[..k]);
-            finite &= load_plane(&mut plane[w..w + n - k], &src[k..]);
+            if ch_out == 1 || c < ch_out {
+                let src = &slot.output(if ch_out == 1 { 0 } else { c })[..n];
+                finite &= load_plane(&mut plane[at..at + k], &src[..k]);
+                finite &= load_plane(&mut plane[w..w + n - k], &src[k..]);
+            } else {
+                plane[at..at + k].fill(0.0);
+                plane[w..w + n - k].fill(0.0);
+            }
         }
         if !finite && !cfg!(mutant_collect_not_finite) {
             // A NaN or Inf never reaches a downstream node's state: the block is silence.
@@ -994,8 +1045,9 @@ impl ChainState {
         };
         for k in 0..gap {
             let at = ((cut + k) % self.cap as u64) as usize;
-            self.fifo[at] = 0.0;
-            self.fifo[self.cap + at] = 0.0;
+            for ch in 0..self.channels {
+                self.fifo[ch * self.cap + at] = 0.0;
+            }
         }
         self.write = cut + gap;
         self.env = Env {
@@ -1050,18 +1102,134 @@ impl ChainState {
         counters: &AudioCounters,
         chase: &Chase<'_>,
     ) -> bool {
+        let [l, rr] = io;
+        let mut chans = [l, rr];
+        self.visit_extended(
+            link,
+            v,
+            &mut chans,
+            events,
+            &BlockEvents::default(),
+            params,
+            counters,
+            chase,
+        )
+    }
+
+    /// Multichannel (`1..=16` channels) and extended-event variant of [`ChainState::visit_chased`].
+    ///
+    /// Supports auxiliary sidechain input (`extra.aux_in`), sample-accurate intra-block [`ParamChange`]s,
+    /// MPE [`NoteExpression`]s, bounded [`SysExEvent`]s, and oversized block slicing (`v.total > geo.max_frames`):
+    /// when a whole block larger than `geo.max_frames` is passed, it is sliced into sequential chunks of
+    /// `<= geo.max_frames` with intra-block event and parameter offsets adjusted into each chunk.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    pub fn visit_extended(
+        &mut self,
+        link: &ChainLink,
+        v: &Visit,
+        io: &mut [&mut [f32]],
+        events: &[MidiEvent],
+        extra: &BlockEvents<'_>,
+        params: &[f64],
+        counters: &AudioCounters,
+        chase: &Chase<'_>,
+    ) -> bool {
+        if io.is_empty() {
+            return false;
+        }
+        let max_frames = link.region.geometry().max_frames.max(1) as usize;
+        let min_buf = io.iter().map(|b| b.len()).min().unwrap_or(0);
+        let total_len = v.len.min(min_buf);
+        if v.offset == 0 && total_len == v.total && v.total > max_frames {
+            let mut published_any = false;
+            let mut chunk_start = 0usize;
+            while chunk_start < total_len {
+                let chunk_len = (total_len - chunk_start).min(max_frames);
+                let chunk_end = chunk_start + chunk_len;
+                let chunk_v = Visit {
+                    block: v.block,
+                    offset: 0,
+                    len: chunk_len,
+                    total: chunk_len,
+                    pos: v.pos + chunk_start as u64,
+                    block_pos: v.block_pos + chunk_start as u64,
+                    loop_frames: v.loop_frames,
+                    loop_start: v.loop_start,
+                    sample_rate: v.sample_rate,
+                    tempo: v.tempo,
+                    playing: v.playing,
+                    release: v.release && chunk_start == 0,
+                };
+                let chunk_chase = if chunk_start == 0 {
+                    *chase
+                } else {
+                    Chase {
+                        index: chase.index,
+                        at_start: chase.at_start,
+                        edge: false,
+                    }
+                };
+                let published = self.visit_chunk(
+                    link,
+                    &chunk_v,
+                    io,
+                    (chunk_start, chunk_end),
+                    events,
+                    extra,
+                    params,
+                    counters,
+                    &chunk_chase,
+                    true,
+                );
+                published_any |= published;
+                #[cfg(not(loom))]
+                if published && chunk_end < total_len {
+                    let _ = link.region.seq_waker().wake();
+                }
+                chunk_start = chunk_end;
+            }
+            return published_any;
+        }
+        self.visit_chunk(
+            link,
+            v,
+            io,
+            (0, total_len),
+            events,
+            extra,
+            params,
+            counters,
+            chase,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn visit_chunk(
+        &mut self,
+        link: &ChainLink,
+        v: &Visit,
+        io: &mut [&mut [f32]],
+        (slice_start, slice_end): (usize, usize),
+        events: &[MidiEvent],
+        extra: &BlockEvents<'_>,
+        params: &[f64],
+        counters: &AudioCounters,
+        chase: &Chase<'_>,
+        force_new_block: bool,
+    ) -> bool {
         let r = &*link.region;
         let geo = *r.geometry();
-        let [l, rr] = io;
-        let len = v.len.min(l.len()).min(rr.len());
-        if !self.started || self.block != v.block {
+        let len = slice_end.saturating_sub(slice_start).min(v.len);
+        if force_new_block || !self.started || self.block != v.block {
             self.started = true;
             self.block = v.block;
             if self.dry_cap > 0 {
-                self.plugin_delay = (link.plugin_latency as usize).min(MAX_DRY_LATENCY);
+                self.plugin_delay = (link.plugin_latency as usize).min(self.max_dry_latency);
             }
             self.staged_midi = 0;
-            // An oversized block (> maxFrames) is silence, counted like a miss but without a breaker change.
+            // A split multi-visit block whose total still exceeds maxFrames cannot fit one slot.
             self.publishing = if v.total > geo.max_frames as usize {
                 self.enter_silence();
                 false
@@ -1083,14 +1251,42 @@ impl ChainState {
                 self.staged_midi = k;
             }
         }
-        // Stage this visit's input and events.
+        // Stage this visit's main and auxiliary inputs.
         let slot = r.slot(self.next_seq);
         if self.publishing && geo.ch_in > 0 {
-            for c in 0..(geo.ch_in as usize).min(2) {
-                let src: &[f32] = if c == 0 { l } else { rr };
+            let n_in = (geo.ch_in as usize).min(io.len());
+            for (c, buf) in io.iter().enumerate().take(n_in) {
+                let src = &buf[slice_start..slice_start + len];
                 let dst = &slot.input(c)[v.offset..v.offset + len];
-                for (d, x) in dst.iter().zip(&src[..len]) {
+                for (d, x) in dst.iter().zip(src) {
                     d.store(x.to_bits(), Ordering::Relaxed);
+                }
+            }
+            for c in n_in..(geo.ch_in as usize) {
+                let dst = &slot.input(c)[v.offset..v.offset + len];
+                for d in dst {
+                    d.store(0.0f32.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
+        if self.publishing && geo.aux_in_channels > 0 {
+            let n_aux = (geo.aux_in_channels as usize).min(extra.aux_in.len());
+            for (c, buf) in extra.aux_in.iter().enumerate().take(n_aux) {
+                let dst = &slot.aux_input(c)[v.offset..v.offset + len];
+                if buf.len() >= slice_start + len {
+                    for (d, x) in dst.iter().zip(&buf[slice_start..slice_start + len]) {
+                        d.store(x.to_bits(), Ordering::Relaxed);
+                    }
+                } else {
+                    for d in dst {
+                        d.store(0.0f32.to_bits(), Ordering::Relaxed);
+                    }
+                }
+            }
+            for c in n_aux..(geo.aux_in_channels as usize) {
+                let dst = &slot.aux_input(c)[v.offset..v.offset + len];
+                for d in dst {
+                    d.store(0.0f32.to_bits(), Ordering::Relaxed);
                 }
             }
         }
@@ -1207,27 +1403,52 @@ impl ChainState {
             }
         }
         // Output.
+        let out_ch = io.len().min(self.channels);
         if link.monitor && self.dry_cap > 0 && len <= self.max_block {
-            self.emit_monitor(l, rr, len, counters, v.offset == 0);
+            self.emit_monitor_channels(
+                io,
+                (slice_start, len),
+                out_ch,
+                counters,
+                v.offset == 0 && slice_start == 0,
+            );
         } else if self.silent {
-            self.emit_silence(l, rr, len, link.monitor, counters, v.offset == 0);
+            self.emit_silence_channels(
+                io,
+                (slice_start, len),
+                out_ch,
+                link.monitor,
+                counters,
+                v.offset == 0 && slice_start == 0,
+            );
         } else if self.copies(len) {
-            self.copy_out(&mut l[..len], &mut rr[..len]);
+            self.copy_out_channels(io, (slice_start, len), out_ch);
         } else {
             for i in 0..len {
                 let g = self.env.gain(self.read);
                 let at = (self.read % self.cap as u64) as usize;
-                l[i] = self.fifo[at] * g;
-                rr[i] = self.fifo[self.cap + at] * g;
+                for (c, buf) in io.iter_mut().enumerate().take(out_ch) {
+                    buf[slice_start + i] = self.fifo[c * self.cap + at] * g;
+                }
                 self.read += 1;
             }
             if len > 0 {
-                self.last_out = [l[len - 1], rr[len - 1]];
+                for (c, buf) in io.iter().enumerate().take(out_ch) {
+                    self.last_out[c] = buf[slice_start + len - 1];
+                }
             }
+        }
+        for buf in io.iter_mut().skip(out_ch) {
+            buf[slice_start..slice_start + len].fill(0.0);
         }
         // Publish at the end of the block.
         if self.publishing && v.offset + len >= v.total {
-            self.publish(r, v, params, link, counters);
+            let win = if force_new_block {
+                (slice_start, slice_end)
+            } else {
+                (0, v.total)
+            };
+            self.publish(r, v, extra, win, params, link, counters);
             return true;
         }
         false
@@ -1413,41 +1634,48 @@ impl ChainState {
 
     /// A piece straight from the FIFO, at most two copies a channel (where [`Self::copies`]).
     #[inline]
-    fn copy_out(&mut self, l: &mut [f32], r: &mut [f32]) {
-        let (cap, len) = (self.cap, l.len());
+    fn copy_out_channels(
+        &mut self,
+        io: &mut [&mut [f32]],
+        (start, len): (usize, usize),
+        out_ch: usize,
+    ) {
+        let cap = self.cap;
         let at = (self.read % cap as u64) as usize;
         // Mutation `mutant_copy_no_wrap`: the second part comes from one frame too far.
         let (k, w) = (len.min(cap - at), usize::from(cfg!(mutant_copy_no_wrap)));
-        for (x, base) in [(&mut *l, 0), (&mut *r, cap)] {
+        for (c, buf) in io.iter_mut().enumerate().take(out_ch) {
+            let base = c * cap;
+            let x = &mut buf[start..start + len];
             x[..k].copy_from_slice(&self.fifo[base + at..base + at + k]);
             x[k..].copy_from_slice(&self.fifo[base + w..base + w + len - k]);
+            self.last_out[c] = x[len - 1];
         }
         self.read += len as u64;
-        self.last_out = [l[len - 1], r[len - 1]];
     }
 
     /// The monitor chain's output, with its dry line. A function of its own: every other chain's output loop stays as
     /// small as it is without it.
     #[inline(never)]
-    fn emit_monitor(
+    fn emit_monitor_channels(
         &mut self,
-        l: &mut [f32],
-        r: &mut [f32],
-        len: usize,
+        io: &mut [&mut [f32]],
+        (start, len): (usize, usize),
+        out_ch: usize,
         counters: &AudioCounters,
         count: bool,
     ) {
         if self.dry_write == 0 {
             self.dry_delay = self.wet_delay();
         }
-        self.keep_dry(&l[..len], &r[..len]);
+        self.keep_dry_channels(io, (start, len), out_ch);
         if self.silent {
-            self.dry_input(l, r, len);
-            self.emit_silence(l, r, len, true, counters, count);
+            self.dry_input_channels(io, (start, len), out_ch);
+            self.emit_silence_channels(io, (start, len), out_ch, true, counters, count);
             return;
         }
         if self.copies(len) {
-            self.copy_out(&mut l[..len], &mut r[..len]);
+            self.copy_out_channels(io, (start, len), out_ch);
             self.dry_delay = self.wet_delay();
             return;
         }
@@ -1456,17 +1684,20 @@ impl ChainState {
         for i in 0..len {
             let g = self.env.gain(self.read);
             let f = (self.read % self.cap as u64) as usize;
-            l[i] = self.fifo[f] * g;
-            r[i] = self.fifo[self.cap + f] * g;
-            if g < 1.0 {
-                let d = (at + i) % self.dry_cap;
-                l[i] += self.dry[d] * (1.0 - g);
-                r[i] += self.dry[self.dry_cap + d] * (1.0 - g);
+            let d = (at + i) % self.dry_cap;
+            for (c, buf) in io.iter_mut().enumerate().take(out_ch) {
+                let mut v = self.fifo[c * self.cap + f] * g;
+                if g < 1.0 {
+                    v += self.dry[c * self.dry_cap + d] * (1.0 - g);
+                }
+                buf[start + i] = v;
             }
             self.read += 1;
         }
         if len > 0 {
-            self.last_out = [l[len - 1], r[len - 1]];
+            for (c, buf) in io.iter().enumerate().take(out_ch) {
+                self.last_out[c] = buf[start + len - 1];
+            }
         }
         if !self.env.on {
             self.dry_delay = self.wet_delay();
@@ -1487,18 +1718,25 @@ impl ChainState {
 
     /// This piece's input into the dry line: at most two copies a channel.
     #[inline]
-    fn keep_dry(&mut self, l: &[f32], r: &[f32]) {
+    fn keep_dry_channels(
+        &mut self,
+        io: &[&mut [f32]],
+        (start, len): (usize, usize),
+        out_ch: usize,
+    ) {
         let cap = self.dry_cap;
         let at = (self.dry_write % cap as u64) as usize;
-        let k = l.len().min(cap - at);
-        for (x, base) in [(l, 0), (r, cap)] {
+        let k = len.min(cap - at);
+        for (c, buf) in io.iter().enumerate().take(out_ch) {
+            let x = &buf[start..start + len];
+            let base = c * cap;
             self.dry[base + at..base + at + k].copy_from_slice(&x[..k]);
-            self.dry[base..base + x.len() - k].copy_from_slice(&x[k..]);
+            self.dry[base..base + len - k].copy_from_slice(&x[k..]);
         }
-        self.dry_write += l.len() as u64;
+        self.dry_write += len as u64;
     }
 
-    /// Where in the dry line this piece's delayed input starts (after [`Self::keep_dry`] of its `len` frames).
+    /// Where in the dry line this piece's delayed input starts (after [`Self::keep_dry_channels`] of its `len` frames).
     #[inline]
     fn dry_read(&self, len: usize) -> usize {
         let cap = self.dry_cap as u64;
@@ -1507,20 +1745,26 @@ impl ChainState {
 
     /// The delayed dry signal over the piece's own input.
     #[inline]
-    fn dry_input(&self, l: &mut [f32], r: &mut [f32], len: usize) {
+    fn dry_input_channels(
+        &self,
+        io: &mut [&mut [f32]],
+        (start, len): (usize, usize),
+        out_ch: usize,
+    ) {
         let at = self.dry_read(len);
         for i in 0..len {
             let d = (at + i) % self.dry_cap;
-            l[i] = self.dry[d];
-            r[i] = self.dry[self.dry_cap + d];
+            for (c, buf) in io.iter_mut().enumerate().take(out_ch) {
+                buf[start + i] = self.dry[c * self.dry_cap + d];
+            }
         }
     }
 
-    fn emit_silence(
+    fn emit_silence_channels(
         &mut self,
-        l: &mut [f32],
-        r: &mut [f32],
-        len: usize,
+        io: &mut [&mut [f32]],
+        (start, len): (usize, usize),
+        out_ch: usize,
         monitor: bool,
         counters: &AudioCounters,
         count: bool,
@@ -1533,8 +1777,9 @@ impl ChainState {
             for i in 0..len {
                 let k = (self.ramp_pos + i as u32).min(n);
                 let w = 1.0 - k as f32 / n as f32;
-                l[i] = self.ramp_from[0] * w + l[i] * (1.0 - w);
-                r[i] = self.ramp_from[1] * w + r[i] * (1.0 - w);
+                for (c, buf) in io.iter_mut().enumerate().take(out_ch) {
+                    buf[start + i] = self.ramp_from[c] * w + buf[start + i] * (1.0 - w);
+                }
             }
             if count {
                 bump(&counters.dry_passed, 1);
@@ -1543,8 +1788,9 @@ impl ChainState {
             for i in 0..len {
                 let k = (self.ramp_pos + i as u32).min(n);
                 let w = 1.0 - k as f32 / n as f32;
-                l[i] = self.ramp_from[0] * w;
-                r[i] = self.ramp_from[1] * w;
+                for (c, buf) in io.iter_mut().enumerate().take(out_ch) {
+                    buf[start + i] = self.ramp_from[c] * w;
+                }
             }
             if count {
                 bump(&counters.silenced, 1);
@@ -1552,14 +1798,19 @@ impl ChainState {
         }
         self.ramp_pos = self.ramp_pos.saturating_add(len as u32);
         if len > 0 {
-            self.last_out = [l[len - 1], r[len - 1]];
+            for (c, buf) in io.iter().enumerate().take(out_ch) {
+                self.last_out[c] = buf[start + len - 1];
+            }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn publish(
         &mut self,
         r: &Region,
         v: &Visit,
+        extra: &BlockEvents<'_>,
+        (win_start, win_end): (usize, usize),
         params: &[f64],
         link: &ChainLink,
         counters: &AudioCounters,
@@ -1567,18 +1818,53 @@ impl ChainState {
         let seq = self.next_seq;
         let slot = r.slot(seq);
         let geo = r.geometry();
-        // Changed parameters, at most maxParams per block, the rest next block.
+        let max_off = (v.total as u32).saturating_sub(1);
+        // Sample-accurate intra-block parameter changes first, then changed block-rate model parameters.
         let mut np = 0u32;
         let mut deferred = 0u64;
+        for pc in extra.param_changes {
+            let off = pc.offset as usize;
+            if off < win_start || off >= win_end {
+                continue;
+            }
+            if np < geo.max_params {
+                let local_off = ((off - win_start) as u32).min(max_off);
+                let clamped = ParamChange::at(pc.id, pc.value.clamp(0.0, 1.0), local_off);
+                slot.write_param(np as usize, clamped);
+                for (&id, sent) in link.param_ids.iter().zip(self.sent.iter_mut()) {
+                    if id == pc.id {
+                        *sent = clamped.value.to_bits();
+                    }
+                }
+                np += 1;
+            } else {
+                deferred += 1;
+            }
+        }
         for (i, (&id, sent)) in link.param_ids.iter().zip(self.sent.iter_mut()).enumerate() {
-            let val = params.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+            let Some(&raw) = params.get(i) else {
+                if params.is_empty() && !extra.param_changes.is_empty() {
+                    continue;
+                }
+                let val = 0.0f32;
+                if val.to_bits() == *sent {
+                    continue;
+                }
+                if np < geo.max_params {
+                    slot.write_param(np as usize, ParamChange::new(id, val));
+                    *sent = val.to_bits();
+                    np += 1;
+                } else {
+                    deferred += 1;
+                }
+                continue;
+            };
+            let val = raw.clamp(0.0, 1.0) as f32;
             if val.to_bits() == *sent {
                 continue;
             }
             if np < geo.max_params {
-                let rec = slot.param(np as usize);
-                rec[0].store(id, Ordering::Relaxed);
-                rec[1].store(val.to_bits(), Ordering::Relaxed);
+                slot.write_param(np as usize, ParamChange::new(id, val));
                 *sent = val.to_bits();
                 np += 1;
             } else {
@@ -1587,6 +1873,31 @@ impl ChainState {
         }
         if deferred > 0 {
             bump(&counters.param_deferred, deferred);
+        }
+        let mut ne_count = 0u32;
+        for expr in extra.note_expressions {
+            let off = expr.offset as usize;
+            if off < win_start || off >= win_end {
+                continue;
+            }
+            if ne_count < MAX_NOTE_EXPRESSIONS {
+                let mut local = *expr;
+                local.offset = ((off - win_start) as u32).min(max_off);
+                slot.write_note_expr(ne_count as usize, local);
+                ne_count += 1;
+            }
+        }
+        let mut sx_count = 0u32;
+        for sx in extra.sysex {
+            let off = sx.offset as usize;
+            if off < win_start || off >= win_end {
+                continue;
+            }
+            if sx_count < MAX_SYSEX {
+                let local_off = ((off - win_start) as u32).min(max_off);
+                slot.write_sysex(sx_count as usize, local_off, sx.data);
+                sx_count += 1;
+            }
         }
         let t = Transport::at_ranged(
             v.block_pos,
@@ -1606,6 +1917,9 @@ impl ChainState {
         slot.u32(S_MIDI_COUNT)
             .store(self.staged_midi, Ordering::Relaxed);
         slot.u32(S_PARAM_COUNT).store(np, Ordering::Relaxed);
+        slot.u32(S_NOTE_EXPR_COUNT)
+            .store(ne_count, Ordering::Relaxed);
+        slot.u32(S_SYSEX_COUNT).store(sx_count, Ordering::Relaxed);
         slot.u32(S_TIME_SIG).store(t.time_sig, Ordering::Relaxed);
         slot.u64(S_PPQ).store(t.ppq.to_bits(), Ordering::Relaxed);
         slot.u64(S_BPM).store(t.bpm.to_bits(), Ordering::Relaxed);

@@ -10,7 +10,8 @@ publish = false
 summoner-proto.workspace = true
 summoner-proc.workspace = true
 summoner-format-vst3.workspace = true
-summoner-sys = { workspace = true, features = ["vst3"] }
+summoner-format-clap.workspace = true
+summoner-sys = { workspace = true, features = ["vst3", "clap"] }
 serde.workspace = true
 serde_json.workspace = true
 

@@ -32,7 +32,7 @@ mod platform;
 mod validate;
 
 /// The discovery of one checked bundle (the child's `--describe`).
-pub use validate::{discover_au, discover_vst3, mtime_ms};
+pub use validate::{discover_au, discover_clap, discover_vst3, mtime_ms};
 
 use serde::Serialize;
 use std::path::Path;
@@ -55,7 +55,10 @@ pub fn plugin_ref(c: &ScanClass) -> Option<PluginRef> {
             au_display_name(&a.component_name),
         )
         .ok(),
-        // A refused AU entry, or a format a later codec names: nothing to load.
+        ScanClass::Clap(cl) if cl.instantiated != Some(false) => {
+            PluginRef::clap(&cl.path, cl.clap_id.clone(), cl.name.trim()).ok()
+        }
+        // A refused AU entry, an uninstantiated CLAP entry, or a format a later codec names: nothing to load.
         _ => None,
     }
 }
@@ -276,6 +279,7 @@ pub fn scan(scan: &Scan, steps: &dyn Step) -> Report {
     let format = match scan.format() {
         ScanFormat::Vst3 => Some(Format::Vst3),
         ScanFormat::Au => Some(Format::Au),
+        ScanFormat::Clap => Some(Format::Clap),
         // A format a later codec names: this probe has no loader for it.
         _ => None,
     };
@@ -318,7 +322,8 @@ pub fn scan(scan: &Scan, steps: &dyn Step) -> Report {
     let found = match format {
         Format::Vst3 => validate::discover_vst3(&b),
         Format::Au => validate::discover_au(&b),
-        // Never reached: the format was mapped above, from the two this probe loads.
+        Format::Clap => validate::discover_clap(&b),
+        // Never reached: the format was mapped above, from the formats this probe loads.
         _ => Err(crate::Error::from("a format this probe does not discover")),
     };
     let classes: Vec<ScanClass> = match found {

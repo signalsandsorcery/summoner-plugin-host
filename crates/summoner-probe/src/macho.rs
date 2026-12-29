@@ -68,6 +68,9 @@ pub fn executable(bundle: &Path) -> Result<PathBuf, crate::Error> {
 }
 
 fn executable_why(bundle: &Path) -> Result<PathBuf, String> {
+    if bundle.is_file() {
+        return Ok(bundle.to_path_buf());
+    }
     let dir = bundle.join("Contents/MacOS");
     let files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?

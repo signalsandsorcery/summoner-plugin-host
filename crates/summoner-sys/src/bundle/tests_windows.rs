@@ -136,7 +136,7 @@ fn lexical_refusals_touch_nothing() {
 /// Mutant: `mutant_dev_roots_unfenced` turns it red.
 #[test]
 fn a_root_outside_the_dev_fence_is_no_root() {
-    for f in [Format::Au, Format::Vst3] {
+    for f in [Format::Au, Format::Vst3, Format::Clap] {
         assert_eq!(
             allowed_root_in(r"C:\dev\fence", r"C:\elsewhere\repo", f),
             None

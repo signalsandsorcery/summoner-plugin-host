@@ -26,10 +26,12 @@ pub(super) fn load_au(
 }
 
 pub(super) fn check_arch(bundle: &Bundle) -> Result<(), (Reason, String)> {
-    if bundle.format() != Format::Vst3 {
-        return Err((Reason::NotFound, unsupported_au().to_string()));
-    }
-    summoner_sys::vst3::check_executable(bundle).map_err(|error| match error.kind() {
+    let checked = match bundle.format() {
+        Format::Vst3 => summoner_sys::vst3::check_executable(bundle),
+        Format::Clap => summoner_sys::clap::check_executable(bundle),
+        _ => return Err((Reason::NotFound, unsupported_au().to_string())),
+    };
+    checked.map_err(|error| match error.kind() {
         io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => {
             (Reason::Arch, error.to_string())
         }

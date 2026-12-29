@@ -1,0 +1,154 @@
+# The public API of summoner-format-clap (tools/public-api.py; rustdoc JSON format_version 61, target aarch64-apple-darwin).
+# Regenerate: tools/public-api.py gen summoner-format-clap; check: tools/public-api.py check.
+impl !core::marker::Sync for summoner_format_clap::ClapDsp
+impl core::clone::Clone for summoner_format_clap::Error
+impl core::clone::Clone for summoner_format_clap::desc::Description
+impl core::cmp::Eq for summoner_format_clap::Error
+impl core::cmp::Eq for summoner_format_clap::desc::Description
+impl core::cmp::PartialEq for summoner_format_clap::Error
+impl core::cmp::PartialEq for summoner_format_clap::desc::Description
+impl core::convert::From<&str> for summoner_format_clap::Error
+impl core::convert::From<alloc::string::String> for summoner_format_clap::Error
+impl core::convert::From<summoner_format_clap::Error> for alloc::string::String
+impl core::convert::From<summoner_sys::Error> for summoner_format_clap::Error
+impl core::error::Error for summoner_format_clap::Error
+impl core::fmt::Debug for summoner_format_clap::Error
+impl core::fmt::Debug for summoner_format_clap::desc::Description
+impl core::fmt::Display for summoner_format_clap::Error
+impl core::marker::Send for summoner_format_clap::ClapDsp
+impl core::marker::Send for summoner_format_clap::ClapPlugin
+impl core::marker::Send for summoner_format_clap::Error
+impl core::marker::Send for summoner_format_clap::desc::Description
+impl core::marker::Sync for summoner_format_clap::ClapPlugin
+impl core::marker::Sync for summoner_format_clap::Error
+impl core::marker::Sync for summoner_format_clap::desc::Description
+impl summoner_proc::Dsp for summoner_format_clap::ClapDsp
+impl summoner_proc::Plugin for summoner_format_clap::ClapPlugin
+pub field summoner_format_clap::desc::Description::clap_id: alloc::string::String
+pub field summoner_format_clap::desc::Description::file: alloc::string::String
+pub field summoner_format_clap::desc::Description::name: alloc::string::String
+pub fn summoner_format_clap::ClapPlugin::ports(&self) -> summoner_sys::clap::AudioPortLayout
+pub fn summoner_format_clap::ClapPlugin::tail(&self) -> u32
+pub fn summoner_format_clap::ClapPlugin::take_restart(&self) -> bool
+pub fn summoner_format_clap::Error::as_str(&self) -> &str
+pub fn summoner_format_clap::desc::Description::new(name: impl core::convert::Into<alloc::string::String>, file: impl core::convert::Into<alloc::string::String>, clap_id: impl core::convert::Into<alloc::string::String>) -> summoner_format_clap::desc::Description
+pub fn summoner_format_clap::desc::of_ref(r: &summoner_proto::plugin::PluginRef) -> core::option::Option<summoner_format_clap::desc::Description>
+pub fn summoner_format_clap::load(d: &summoner_format_clap::desc::Description, ch_in: u32, ch_out: u32) -> core::result::Result<summoner_format_clap::ClapPlugin, summoner_format_clap::Error>
+pub fn summoner_format_clap::load_from_entry(entry: &'static summoner_sys::clap::clap_plugin_entry_t, plugin_path: &str, clap_id: &str, name: &str, ch_in: u32, aux_in_ch: u32, ch_out: u32) -> core::result::Result<summoner_format_clap::ClapPlugin, summoner_format_clap::Error>
+pub fn summoner_format_clap::load_with_aux(d: &summoner_format_clap::desc::Description, ch_in: u32, aux_in_ch: u32, ch_out: u32) -> core::result::Result<summoner_format_clap::ClapPlugin, summoner_format_clap::Error>
+pub mod summoner_format_clap::desc
+pub struct summoner_format_clap::ClapDsp {private fields}
+pub struct summoner_format_clap::ClapPlugin {private fields}
+pub struct summoner_format_clap::Error(_);
+pub struct summoner_format_clap::desc::Description
+pub use summoner_format_clap::CLAP_AUDIO_PORT_IS_MAIN = summoner_sys::clap::CLAP_AUDIO_PORT_IS_MAIN
+pub use summoner_format_clap::CLAP_AUDIO_PORT_PREFERS_64BITS = summoner_sys::clap::CLAP_AUDIO_PORT_PREFERS_64BITS
+pub use summoner_format_clap::CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE = summoner_sys::clap::CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE
+pub use summoner_format_clap::CLAP_AUDIO_PORT_SUPPORTS_64BITS = summoner_sys::clap::CLAP_AUDIO_PORT_SUPPORTS_64BITS
+pub use summoner_format_clap::CLAP_BEATTIME_FACTOR = summoner_sys::clap::CLAP_BEATTIME_FACTOR
+pub use summoner_format_clap::CLAP_CORE_EVENT_SPACE_ID = summoner_sys::clap::CLAP_CORE_EVENT_SPACE_ID
+pub use summoner_format_clap::CLAP_EVENT_DONT_RECORD = summoner_sys::clap::CLAP_EVENT_DONT_RECORD
+pub use summoner_format_clap::CLAP_EVENT_IS_LIVE = summoner_sys::clap::CLAP_EVENT_IS_LIVE
+pub use summoner_format_clap::CLAP_EVENT_MIDI = summoner_sys::clap::CLAP_EVENT_MIDI
+pub use summoner_format_clap::CLAP_EVENT_MIDI2 = summoner_sys::clap::CLAP_EVENT_MIDI2
+pub use summoner_format_clap::CLAP_EVENT_MIDI_SYSEX = summoner_sys::clap::CLAP_EVENT_MIDI_SYSEX
+pub use summoner_format_clap::CLAP_EVENT_NOTE_CHOKE = summoner_sys::clap::CLAP_EVENT_NOTE_CHOKE
+pub use summoner_format_clap::CLAP_EVENT_NOTE_END = summoner_sys::clap::CLAP_EVENT_NOTE_END
+pub use summoner_format_clap::CLAP_EVENT_NOTE_EXPRESSION = summoner_sys::clap::CLAP_EVENT_NOTE_EXPRESSION
+pub use summoner_format_clap::CLAP_EVENT_NOTE_OFF = summoner_sys::clap::CLAP_EVENT_NOTE_OFF
+pub use summoner_format_clap::CLAP_EVENT_NOTE_ON = summoner_sys::clap::CLAP_EVENT_NOTE_ON
+pub use summoner_format_clap::CLAP_EVENT_PARAM_GESTURE_BEGIN = summoner_sys::clap::CLAP_EVENT_PARAM_GESTURE_BEGIN
+pub use summoner_format_clap::CLAP_EVENT_PARAM_GESTURE_END = summoner_sys::clap::CLAP_EVENT_PARAM_GESTURE_END
+pub use summoner_format_clap::CLAP_EVENT_PARAM_MOD = summoner_sys::clap::CLAP_EVENT_PARAM_MOD
+pub use summoner_format_clap::CLAP_EVENT_PARAM_VALUE = summoner_sys::clap::CLAP_EVENT_PARAM_VALUE
+pub use summoner_format_clap::CLAP_EVENT_TRANSPORT = summoner_sys::clap::CLAP_EVENT_TRANSPORT
+pub use summoner_format_clap::CLAP_EXT_AUDIO_PORTS = summoner_sys::clap::CLAP_EXT_AUDIO_PORTS
+pub use summoner_format_clap::CLAP_EXT_LATENCY = summoner_sys::clap::CLAP_EXT_LATENCY
+pub use summoner_format_clap::CLAP_EXT_NOTE_PORTS = summoner_sys::clap::CLAP_EXT_NOTE_PORTS
+pub use summoner_format_clap::CLAP_EXT_PARAMS = summoner_sys::clap::CLAP_EXT_PARAMS
+pub use summoner_format_clap::CLAP_EXT_STATE = summoner_sys::clap::CLAP_EXT_STATE
+pub use summoner_format_clap::CLAP_EXT_TAIL = summoner_sys::clap::CLAP_EXT_TAIL
+pub use summoner_format_clap::CLAP_INVALID_ID = summoner_sys::clap::CLAP_INVALID_ID
+pub use summoner_format_clap::CLAP_NAME_SIZE = summoner_sys::clap::CLAP_NAME_SIZE
+pub use summoner_format_clap::CLAP_NOTE_DIALECT_CLAP = summoner_sys::clap::CLAP_NOTE_DIALECT_CLAP
+pub use summoner_format_clap::CLAP_NOTE_DIALECT_MIDI = summoner_sys::clap::CLAP_NOTE_DIALECT_MIDI
+pub use summoner_format_clap::CLAP_NOTE_DIALECT_MIDI2 = summoner_sys::clap::CLAP_NOTE_DIALECT_MIDI2
+pub use summoner_format_clap::CLAP_NOTE_DIALECT_MIDI_MPE = summoner_sys::clap::CLAP_NOTE_DIALECT_MIDI_MPE
+pub use summoner_format_clap::CLAP_NOTE_EXPRESSION_BRIGHTNESS = summoner_sys::clap::CLAP_NOTE_EXPRESSION_BRIGHTNESS
+pub use summoner_format_clap::CLAP_NOTE_EXPRESSION_EXPRESSION = summoner_sys::clap::CLAP_NOTE_EXPRESSION_EXPRESSION
+pub use summoner_format_clap::CLAP_NOTE_EXPRESSION_PAN = summoner_sys::clap::CLAP_NOTE_EXPRESSION_PAN
+pub use summoner_format_clap::CLAP_NOTE_EXPRESSION_PRESSURE = summoner_sys::clap::CLAP_NOTE_EXPRESSION_PRESSURE
+pub use summoner_format_clap::CLAP_NOTE_EXPRESSION_TUNING = summoner_sys::clap::CLAP_NOTE_EXPRESSION_TUNING
+pub use summoner_format_clap::CLAP_NOTE_EXPRESSION_VIBRATO = summoner_sys::clap::CLAP_NOTE_EXPRESSION_VIBRATO
+pub use summoner_format_clap::CLAP_NOTE_EXPRESSION_VOLUME = summoner_sys::clap::CLAP_NOTE_EXPRESSION_VOLUME
+pub use summoner_format_clap::CLAP_PARAM_IS_AUTOMATABLE = summoner_sys::clap::CLAP_PARAM_IS_AUTOMATABLE
+pub use summoner_format_clap::CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL = summoner_sys::clap::CLAP_PARAM_IS_AUTOMATABLE_PER_CHANNEL
+pub use summoner_format_clap::CLAP_PARAM_IS_AUTOMATABLE_PER_KEY = summoner_sys::clap::CLAP_PARAM_IS_AUTOMATABLE_PER_KEY
+pub use summoner_format_clap::CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID = summoner_sys::clap::CLAP_PARAM_IS_AUTOMATABLE_PER_NOTE_ID
+pub use summoner_format_clap::CLAP_PARAM_IS_AUTOMATABLE_PER_PORT = summoner_sys::clap::CLAP_PARAM_IS_AUTOMATABLE_PER_PORT
+pub use summoner_format_clap::CLAP_PARAM_IS_BYPASS = summoner_sys::clap::CLAP_PARAM_IS_BYPASS
+pub use summoner_format_clap::CLAP_PARAM_IS_HIDDEN = summoner_sys::clap::CLAP_PARAM_IS_HIDDEN
+pub use summoner_format_clap::CLAP_PARAM_IS_MODULATABLE = summoner_sys::clap::CLAP_PARAM_IS_MODULATABLE
+pub use summoner_format_clap::CLAP_PARAM_IS_PERIODIC = summoner_sys::clap::CLAP_PARAM_IS_PERIODIC
+pub use summoner_format_clap::CLAP_PARAM_IS_READONLY = summoner_sys::clap::CLAP_PARAM_IS_READONLY
+pub use summoner_format_clap::CLAP_PARAM_IS_STEPPED = summoner_sys::clap::CLAP_PARAM_IS_STEPPED
+pub use summoner_format_clap::CLAP_PARAM_REQUIRES_PROCESS = summoner_sys::clap::CLAP_PARAM_REQUIRES_PROCESS
+pub use summoner_format_clap::CLAP_PATH_SIZE = summoner_sys::clap::CLAP_PATH_SIZE
+pub use summoner_format_clap::CLAP_PLUGIN_FACTORY_ID = summoner_sys::clap::CLAP_PLUGIN_FACTORY_ID
+pub use summoner_format_clap::CLAP_PORT_AMBISONIC = summoner_sys::clap::CLAP_PORT_AMBISONIC
+pub use summoner_format_clap::CLAP_PORT_MONO = summoner_sys::clap::CLAP_PORT_MONO
+pub use summoner_format_clap::CLAP_PORT_STEREO = summoner_sys::clap::CLAP_PORT_STEREO
+pub use summoner_format_clap::CLAP_PORT_SURROUND = summoner_sys::clap::CLAP_PORT_SURROUND
+pub use summoner_format_clap::CLAP_PROCESS_CONTINUE = summoner_sys::clap::CLAP_PROCESS_CONTINUE
+pub use summoner_format_clap::CLAP_PROCESS_CONTINUE_IF_NOT_QUIET = summoner_sys::clap::CLAP_PROCESS_CONTINUE_IF_NOT_QUIET
+pub use summoner_format_clap::CLAP_PROCESS_ERROR = summoner_sys::clap::CLAP_PROCESS_ERROR
+pub use summoner_format_clap::CLAP_PROCESS_SLEEP = summoner_sys::clap::CLAP_PROCESS_SLEEP
+pub use summoner_format_clap::CLAP_PROCESS_TAIL = summoner_sys::clap::CLAP_PROCESS_TAIL
+pub use summoner_format_clap::CLAP_SECTIME_FACTOR = summoner_sys::clap::CLAP_SECTIME_FACTOR
+pub use summoner_format_clap::CLAP_TRANSPORT_HAS_BEATS_TIMELINE = summoner_sys::clap::CLAP_TRANSPORT_HAS_BEATS_TIMELINE
+pub use summoner_format_clap::CLAP_TRANSPORT_HAS_SECONDS_TIMELINE = summoner_sys::clap::CLAP_TRANSPORT_HAS_SECONDS_TIMELINE
+pub use summoner_format_clap::CLAP_TRANSPORT_HAS_TEMPO = summoner_sys::clap::CLAP_TRANSPORT_HAS_TEMPO
+pub use summoner_format_clap::CLAP_TRANSPORT_HAS_TIME_SIGNATURE = summoner_sys::clap::CLAP_TRANSPORT_HAS_TIME_SIGNATURE
+pub use summoner_format_clap::CLAP_TRANSPORT_IS_LOOP_ACTIVE = summoner_sys::clap::CLAP_TRANSPORT_IS_LOOP_ACTIVE
+pub use summoner_format_clap::CLAP_TRANSPORT_IS_PLAYING = summoner_sys::clap::CLAP_TRANSPORT_IS_PLAYING
+pub use summoner_format_clap::CLAP_TRANSPORT_IS_RECORDING = summoner_sys::clap::CLAP_TRANSPORT_IS_RECORDING
+pub use summoner_format_clap::CLAP_VERSION = summoner_sys::clap::CLAP_VERSION
+pub use summoner_format_clap::Descriptor = summoner_sys::clap::Descriptor
+pub use summoner_format_clap::clap_audio_buffer_t = summoner_sys::clap::clap_audio_buffer_t
+pub use summoner_format_clap::clap_audio_port_info_t = summoner_sys::clap::clap_audio_port_info_t
+pub use summoner_format_clap::clap_beattime = summoner_sys::clap::clap_beattime
+pub use summoner_format_clap::clap_event_header_t = summoner_sys::clap::clap_event_header_t
+pub use summoner_format_clap::clap_event_midi_sysex_t = summoner_sys::clap::clap_event_midi_sysex_t
+pub use summoner_format_clap::clap_event_midi_t = summoner_sys::clap::clap_event_midi_t
+pub use summoner_format_clap::clap_event_note_expression_t = summoner_sys::clap::clap_event_note_expression_t
+pub use summoner_format_clap::clap_event_note_t = summoner_sys::clap::clap_event_note_t
+pub use summoner_format_clap::clap_event_param_gesture_t = summoner_sys::clap::clap_event_param_gesture_t
+pub use summoner_format_clap::clap_event_param_value_t = summoner_sys::clap::clap_event_param_value_t
+pub use summoner_format_clap::clap_event_transport_t = summoner_sys::clap::clap_event_transport_t
+pub use summoner_format_clap::clap_host_latency_t = summoner_sys::clap::clap_host_latency_t
+pub use summoner_format_clap::clap_host_params_t = summoner_sys::clap::clap_host_params_t
+pub use summoner_format_clap::clap_host_t = summoner_sys::clap::clap_host_t
+pub use summoner_format_clap::clap_host_tail_t = summoner_sys::clap::clap_host_tail_t
+pub use summoner_format_clap::clap_id = summoner_sys::clap::clap_id
+pub use summoner_format_clap::clap_input_events_t = summoner_sys::clap::clap_input_events_t
+pub use summoner_format_clap::clap_istream_t = summoner_sys::clap::clap_istream_t
+pub use summoner_format_clap::clap_note_expression = summoner_sys::clap::clap_note_expression
+pub use summoner_format_clap::clap_note_port_info_t = summoner_sys::clap::clap_note_port_info_t
+pub use summoner_format_clap::clap_ostream_t = summoner_sys::clap::clap_ostream_t
+pub use summoner_format_clap::clap_output_events_t = summoner_sys::clap::clap_output_events_t
+pub use summoner_format_clap::clap_param_info_t = summoner_sys::clap::clap_param_info_t
+pub use summoner_format_clap::clap_plugin_audio_ports_t = summoner_sys::clap::clap_plugin_audio_ports_t
+pub use summoner_format_clap::clap_plugin_descriptor_t = summoner_sys::clap::clap_plugin_descriptor_t
+pub use summoner_format_clap::clap_plugin_entry_t = summoner_sys::clap::clap_plugin_entry_t
+pub use summoner_format_clap::clap_plugin_factory_t = summoner_sys::clap::clap_plugin_factory_t
+pub use summoner_format_clap::clap_plugin_latency_t = summoner_sys::clap::clap_plugin_latency_t
+pub use summoner_format_clap::clap_plugin_note_ports_t = summoner_sys::clap::clap_plugin_note_ports_t
+pub use summoner_format_clap::clap_plugin_params_t = summoner_sys::clap::clap_plugin_params_t
+pub use summoner_format_clap::clap_plugin_state_t = summoner_sys::clap::clap_plugin_state_t
+pub use summoner_format_clap::clap_plugin_t = summoner_sys::clap::clap_plugin_t
+pub use summoner_format_clap::clap_plugin_tail_t = summoner_sys::clap::clap_plugin_tail_t
+pub use summoner_format_clap::clap_process_status = summoner_sys::clap::clap_process_status
+pub use summoner_format_clap::clap_process_t = summoner_sys::clap::clap_process_t
+pub use summoner_format_clap::clap_sectime = summoner_sys::clap::clap_sectime
+pub use summoner_format_clap::clap_version_is_compatible = summoner_sys::clap::clap_version_is_compatible
+pub use summoner_format_clap::clap_version_t = summoner_sys::clap::clap_version_t

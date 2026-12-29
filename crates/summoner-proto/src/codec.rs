@@ -931,6 +931,9 @@ pub struct ChainLoad {
     pub ch_in: u32,
     /// The output channels.
     pub ch_out: u32,
+    /// Optional auxiliary (sidechain) input channels (`0` when absent; omitted from JSON when `0`).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub aux_in_channels: u32,
     /// The most MIDI records of one block.
     pub max_midi: u32,
     /// The most parameter changes of one block.
@@ -952,6 +955,10 @@ pub struct ChainLoad {
 /// `--cfg mutant_fan_slot_always` writes it as `null` when absent; the 4.0 frame-bytes golden must fail.
 fn fan_slot_absent(slot: &Option<u8>) -> bool {
     slot.is_none() && !cfg!(mutant_fan_slot_always)
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -2137,6 +2144,8 @@ pub enum ScanFormat {
     Vst3,
     /// An Audio Unit bundle.
     Au,
+    /// A CLAP plugin bundle or shared library (`.clap`).
+    Clap,
 }
 
 /// `scan` (host -> scan child): probe ONE plugin bundle. `path` is ALWAYS an absolute bundle path, for both formats
@@ -2211,6 +2220,7 @@ impl Scan {
         let ext = match format {
             ScanFormat::Vst3 => ".vst3",
             ScanFormat::Au => ".component",
+            ScanFormat::Clap => ".clap",
         };
         let bad = |why: &str| ProtoError::BadMeta(format!("scan.path {path:?}: {why}"));
         if !crate::plugin::absolute_bundle_path(&path) {
@@ -2299,6 +2309,26 @@ pub fn check_au_codes(codes: &str) -> Result<[u32; 3], ProtoError> {
         *o = u32::from_str_radix(&codes[i * 9..i * 9 + 8], 16).expect("checked: 8 hex digits");
     }
     Ok(out)
+}
+
+/// The maximum byte length of a CLAP plugin identifier (`clap_plugin_descriptor_t.id`).
+pub const MAX_CLAP_ID_BYTES: usize = 256;
+
+/// The grammar for a CLAP plugin identifier: 1 to [`MAX_CLAP_ID_BYTES`] printable ASCII bytes without whitespace
+/// (`0x21..=0x7e`).
+pub fn check_clap_id(id: &str) -> Result<(), ProtoError> {
+    if id.is_empty() || id.len() > MAX_CLAP_ID_BYTES {
+        return Err(ProtoError::BadMeta(format!(
+            "clapId: {} bytes, expected 1..={MAX_CLAP_ID_BYTES}",
+            id.len()
+        )));
+    }
+    match id.bytes().position(|b| !(0x21..=0x7e).contains(&b)) {
+        None => Ok(()),
+        Some(at) => Err(ProtoError::BadMeta(format!(
+            "clapId: byte {at} is not printable non-whitespace ASCII"
+        ))),
+    }
 }
 
 /// The digits of a VST3 class id in the class grammar (`^[0-9a-f]{32}$`).
@@ -2954,6 +2984,7 @@ mod tests {
             max_frames: 512,
             ch_in: 2,
             ch_out: 2,
+            aux_in_channels: 0,
             max_midi: 256,
             max_params: 64,
             tap_slot: 0,

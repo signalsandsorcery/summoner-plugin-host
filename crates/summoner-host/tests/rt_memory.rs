@@ -120,12 +120,13 @@ fn a_loaded_chains_working_set_is_wired_arena_memory() {
         "{a:?}"
     );
     // Every block the chain thread reads, one by one, in a wired arena block. At the chain's start: the 2 + 2 + 2
-    // channel buffers (the block's, the bypass signal's, the old bypass tap's), their three tables, the MIDI buffer, the
+    // channel buffers (the block's, the bypass signal's, the old bypass tap's), their three tables, the MIDI buffer,
+    // the four extended-event buffers (intra-block params, per-slot params, note expressions, SysEx), the
     // faders (`--stats` off: no stats buffer), the chain record, its slots' records, its procs gate (a `WiredLock`).
     // At its prepare: the handover cells, the sides, the bypass latencies, the bypass taps, the delay lines' table,
     // the slots' buses.
     assert!(
-        text.contains("chain 71 rt_scratch checked 20 unwired 0"),
+        text.contains("chain 71 rt_scratch checked 24 unwired 0"),
         "{text}"
     );
 }

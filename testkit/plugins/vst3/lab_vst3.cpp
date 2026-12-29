@@ -296,6 +296,11 @@ public:
         addAudioInput(STR16("Side"), SpeakerArr::kMono, kAux, 0);
         addAudioOutput(STR16("Out 2"), SpeakerArr::kStereo, kAux, BusInfo::kDefaultActive);
 #endif
+#if defined(SUMMONER_LAB_FIXTURE_SAMPLE64)
+        // SAMPLE64: 64-bit-only effect with a stereo auxiliary sidechain input and event input for MPE + SysEx.
+        addAudioInput(STR16("Sidechain"), SpeakerArr::kStereo, kAux, 0);
+        addEventInput(STR16("Events"), 16);
+#endif
         return kResultOk;
     }
 
@@ -305,13 +310,21 @@ public:
         // would.
         if (numOuts != 1 || outs[0] != kMainArr)
             return kResultFalse;
+#if defined(SUMMONER_LAB_FIXTURE_SAMPLE64)
+        if (numIns == 2 && ins[0] == kMainIn && (ins[1] == SpeakerArr::kStereo || ins[1] == SpeakerArr::kEmpty))
+            return AudioEffect::setBusArrangements(ins, numIns, outs, numOuts);
+#endif
         if (!kSynth && (numIns != 1 || ins[0] != kMainIn))
             return kResultFalse;
         return AudioEffect::setBusArrangements(ins, numIns, outs, numOuts);
     }
 
     tresult PLUGIN_API canProcessSampleSize(int32 size) SMTG_OVERRIDE {
+#if defined(SUMMONER_LAB_FIXTURE_SAMPLE64)
+        return size == kSample64 ? kResultTrue : kResultFalse;
+#else
         return size == kSample32 ? kResultTrue : kResultFalse;
+#endif
     }
 
     tresult PLUGIN_API setupProcessing(ProcessSetup& setup) SMTG_OVERRIDE {
@@ -516,6 +529,63 @@ public:
             return kResultOk;
         AudioBusBuffers& out = data.outputs[0];
         const uint32_t frames = uint32_t(data.numSamples);
+#if defined(SUMMONER_LAB_FIXTURE_SAMPLE64)
+        if (data.symbolicSampleSize != kSample64 || data.numInputs < 1 || out.channelBuffers64 == nullptr)
+            return kResultFalse;
+        {
+            const AudioBusBuffers& in0 = data.inputs[0];
+            const AudioBusBuffers* aux = (data.numInputs >= 2 && data.inputs[1].channelBuffers64 != nullptr)
+                                             ? &data.inputs[1]
+                                             : nullptr;
+            IParamValueQueue* gainQ = nullptr;
+            if (auto* changes = data.inputParameterChanges) {
+                for (int32 qi = 0; qi < changes->getParameterCount(); ++qi) {
+                    IParamValueQueue* q = changes->getParameterData(qi);
+                    if (q != nullptr && q->getParameterId() == 0)
+                        gainQ = q;
+                }
+            }
+            int32 pIdx = 0;
+            const int32 pCount = gainQ != nullptr ? gainQ->getPointCount() : 0;
+            int32 eIdx = 0;
+            const int32 eCount = data.inputEvents != nullptr ? data.inputEvents->getEventCount() : 0;
+            for (uint32_t f = 0; f < frames; ++f) {
+                while (pIdx < pCount) {
+                    int32 off = 0;
+                    ParamValue val = 0.0;
+                    if (gainQ->getPoint(pIdx, off, val) != kResultOk || off > int32(f))
+                        break;
+                    s64Gain_ = val;
+                    core_->setParam(0, float(val));
+                    ++pIdx;
+                }
+                while (eIdx < eCount) {
+                    Event ev{};
+                    if (data.inputEvents->getEvent(eIdx, ev) != kResultOk || ev.sampleOffset > int32(f))
+                        break;
+                    if (ev.type == Event::kNoteExpressionValueEvent) {
+                        s64Expr_ = ev.noteExpressionValue.value;
+                    } else if (ev.type == Event::kDataEvent && ev.data.type == DataEvent::kMidiSysEx
+                               && ev.data.bytes != nullptr && ev.data.size >= 4
+                               && ev.data.bytes[0] == 0xF0 && ev.data.bytes[1] == 0x7D) {
+                        s64Sysex_ = double(ev.data.bytes[2]) / 100.0;
+                    }
+                    ++eIdx;
+                }
+                for (int32 c = 0; c < out.numChannels; ++c) {
+                    const double x = (c < in0.numChannels && in0.channelBuffers64 != nullptr)
+                                         ? in0.channelBuffers64[c][f]
+                                         : 0.0;
+                    const double sc = (aux != nullptr && c < aux->numChannels)
+                                          ? aux->channelBuffers64[c][f] * 0.5
+                                          : 0.0;
+                    out.channelBuffers64[c][f] = x * s64Gain_ + sc + s64Expr_ + s64Sysex_;
+                }
+            }
+            out.silenceFlags = 0;
+            return kResultOk;
+        }
+#endif
 #if defined(SUMMONER_LAB_FIXTURE_QUAD)
         // Trusts its arrangement, as a plugin may (VST3: numChannels is the bus's): every channel of each bus
         // is dereferenced, whatever the host says. Out c (c < 2) = in c (0 past the inputs) plus every input from 2
@@ -790,6 +860,11 @@ private:
 
 #if defined(SUMMONER_LAB_FIXTURE_REFUSESETUP)
     bool setupRefused_ = false;  // the first setupProcessing has been refused
+#endif
+#if defined(SUMMONER_LAB_FIXTURE_SAMPLE64)
+    double s64Gain_ = 1.0;
+    double s64Expr_ = 0.0;
+    double s64Sysex_ = 0.0;
 #endif
     HostileConfig cfg_;
     std::unique_ptr<Processor> core_;
@@ -1346,6 +1421,14 @@ using namespace sas::lab::vst3;
 #define SUMMONER_LAB_FIXTURE_CREATE (createProcessor<false, false, 0, 0, false, false>)
 #define SUMMONER_LAB_FIXTURE_VARIANT 0x44
 #define SUMMONER_LAB_SUB "Instrument|Synth"
+#elif defined(SUMMONER_LAB_FIXTURE_SAMPLE64)
+// The 64-bit float (`kSample64`), auxiliary sidechain, MPE NoteExpression, and SysEx fixture.
+#define SUMMONER_LAB_FIXTURE 1
+#define SUMMONER_LAB_NAME "Summoner Lab Sample64"
+#define SUMMONER_LAB_FIXTURE_CLASS SUMMONER_LAB_NAME
+#define SUMMONER_LAB_FIXTURE_CREATE (createProcessor<false, false, 0, 0, false, false>)
+#define SUMMONER_LAB_FIXTURE_VARIANT 0x56
+#define SUMMONER_LAB_SUB "Fx"
 #elif defined(SUMMONER_LAB_FIXTURE_NAMED)
 // The synth (kind 2) under a class name chosen at build time (CMake's SUMMONER_LAB_FIXTURE_CLASS_NAME), for a host's
 // tests that look a plugin up by its name.

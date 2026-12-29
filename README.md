@@ -4,7 +4,7 @@
 
 **An out-of-process audio plugin host.**
 
-Summoner is the component that loads and runs VST3 and Audio Unit plugins in a separate helper process, so a
+Summoner is the component that loads and runs VST3, Audio Unit and CLAP plugins in a separate helper process, so a
 crashing or hanging plugin can't take your application down. It is part of
 [Signals & Sorcery](https://signalsandsorcery.com/), a platform for creating and playing interactive music, and one of the open-source audio
 components its apps are built from. It works on its own in your application
@@ -226,10 +226,11 @@ fixtures need those built too, with CMake and Ninja: `tools/build-plugins.sh --f
 | [`summoner-proc`](crates/summoner-proc/README.md) | what the host program runs in a chain slot: the `Plugin` and `Dsp` traits and the block a `Dsp` processes |
 | [`summoner-format-vst3`](crates/summoner-format-vst3/README.md) | VST3 slots |
 | [`summoner-format-au`](crates/summoner-format-au/README.md) | Audio Unit (v2) slots |
+| [`summoner-format-clap`](crates/summoner-format-clap/README.md) | CLAP slots |
 | [`summoner-probe`](crates/summoner-probe/README.md) | the scan's discovery and validation of one bundle |
 | [`summoner-probe-bin`](crates/summoner-probe-bin/README.md) | the scan probe program |
 | [`summoner-testproc`](crates/summoner-testproc/README.md) | the in-process test double for a chain slot |
-| [`summoner-sys`](crates/summoner-sys/README.md) | the host program's system and SDK calls (process-exit watch, crash handler, the VST3 and Audio Unit shims) |
+| [`summoner-sys`](crates/summoner-sys/README.md) | the host program's system and SDK calls (process-exit watch, crash handler, the VST3, Audio Unit and CLAP shims) |
 | [`summoner-sys-ui`](crates/summoner-sys-ui/README.md) | the scan probe's AppKit and CoreGraphics calls, apart from everything the host program links |
 
 ## Design principles
@@ -256,10 +257,9 @@ fixtures need those built too, with CMake and Ninja: `tools/build-plugins.sh --f
 
 | Platform | Plug-in formats | Coverage |
 | --- | --- | --- |
-| macOS (Apple silicon) | VST3, Audio Unit | Host and lab plug-in tests |
-| Windows (x86_64) | VST3 | [Host and lab VST3 plug-in tests](.github/workflows/ci.yml#L129-L143) |
-| Linux (x86_64) | VST3 | [Host and lab VST3 plug-in tests](.github/workflows/ci.yml#L78-L83) |
-| CLAP | Planned | |
+| macOS (Apple silicon) | VST3, Audio Unit, CLAP | Host and lab plug-in tests |
+| Windows (x86_64) | VST3, CLAP | [Host and lab VST3 plug-in tests](.github/workflows/ci.yml#L129-L143) |
+| Linux (x86_64) | VST3, CLAP | [Host and lab VST3 plug-in tests](.github/workflows/ci.yml#L78-L83) |
 
 The lab tests cover the repository's own plug-in fixtures. Use the platform-specific workflow and tests to check the behavior you need before relying on a third-party plug-in.
 
@@ -290,7 +290,7 @@ What Summoner deliberately doesn't do:
 - **IPC hop latency:** out-of-process block exchange adds one block of latency relative to in-process hosting.
 - **One thread per chain:** each active chain runs on its own realtime thread (be mindful of OS thread and MMCSS limits when hosting many concurrent chains).
 - **macOS AudioWorkgroups:** `summoner-host` creates the workgroup via `Workgroup::from_port` (using `runecraft-ipc`'s `MachSend::as_raw_port`) and joins non-render chain threads to the latest workgroup generation, leaving the previous group on updates and shutdown and counting `P_WG_JOINED` / `P_WG_FALLBACKS`. Stand-in ports that name no workgroup and failed joins fall back to time-constraint scheduling with counted `P_WG_FALLBACKS`.
-- **VST3 MIDI:** forwarding currently covers standard channel messages; MPE and factory preset enumeration are planned.
+- **MIDI and note expression:** forwarding covers standard channel messages, bounded SysEx and per-note MPE expression (VST3 and CLAP); factory preset enumeration is planned.
 
 ## Trademarks
 
@@ -314,7 +314,7 @@ replaced by another crate or by your own code.
 |---|---|---|
 | [Runecraft](https://signalsandsorcery.com/components/runecraft-audio-core/) | [runecraft-audio-core](https://github.com/signalsandsorcery/runecraft-audio-core) | Shared contracts, realtime safety, process isolation and realtime-safe logging: the floor every other component stands on |
 | [Orrery](https://signalsandsorcery.com/components/orrery-musical-time/) | [orrery-musical-time](https://github.com/signalsandsorcery/orrery-musical-time) | Tempo and meter, transports, bar, beat and sample maths, timed MIDI |
-| [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/) | [summoner-plugin-host](https://github.com/signalsandsorcery/summoner-plugin-host) | Out-of-process VST3 and Audio Unit plugin hosting with crash isolation |
+| [Summoner](https://signalsandsorcery.com/components/summoner-plugin-host/) | [summoner-plugin-host](https://github.com/signalsandsorcery/summoner-plugin-host) | Out-of-process VST3, Audio Unit and CLAP plugin hosting with crash isolation |
 | [Aethergate](https://signalsandsorcery.com/components/aethergate-audio-platform/) | [aethergate-audio-platform](https://github.com/signalsandsorcery/aethergate-audio-platform) | Audio devices: CoreAudio, cpal, WASAPI and simulated devices (shared-memory meters planned) |
 | [Leyline](https://signalsandsorcery.com/components/leyline-audio-graph/) | [leyline-audio-graph](https://github.com/signalsandsorcery/leyline-audio-graph) | A realtime audio graph with delay compensation and frame-timed events |
 | [Cantrips](https://signalsandsorcery.com/components/cantrips-audio-dsp/) | [cantrips-audio-dsp](https://github.com/signalsandsorcery/cantrips-audio-dsp) | Effects, a sampler, time-stretch, meters and a synth kit, on plain audio buffers |

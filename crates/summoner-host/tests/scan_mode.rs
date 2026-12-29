@@ -250,9 +250,28 @@ fn hello_scan_scanned_shutdown_for_the_lab_gain_vst3_and_au() {
     if lab_plugins::absent("hello_scan_scanned_shutdown_for_the_lab_gain_vst3_and_au") {
         return;
     }
-    for (name, format, rel) in [
-        ("vst3", ScanFormat::Vst3, "vst3/summoner-lab-gain.vst3"),
-        ("au", ScanFormat::Au, "au/summoner-lab-gain.component"),
+    for (name, format, rel, want_count, want_first) in [
+        (
+            "vst3",
+            ScanFormat::Vst3,
+            "vst3/summoner-lab-gain.vst3",
+            1usize,
+            "Summoner Lab Gain",
+        ),
+        (
+            "au",
+            ScanFormat::Au,
+            "au/summoner-lab-gain.component",
+            1usize,
+            "Summoner Lab Gain",
+        ),
+        (
+            "clap",
+            ScanFormat::Clap,
+            "clap/summoner-lab-clap.clap",
+            2usize,
+            "Summoner Lab CLAP Gain",
+        ),
     ] {
         // Audio Units are macOS only.
         if format == ScanFormat::Au && !cfg!(target_os = "macos") {
@@ -261,7 +280,7 @@ fn hello_scan_scanned_shutdown_for_the_lab_gain_vst3_and_au() {
         let mut c = ScanChild::spawn(name, &[], false);
         let h = c.hello();
         assert_eq!(h.host.as_str(), "native");
-        assert_eq!(h.formats, ["VST3", "AudioUnit"]);
+        assert_eq!(h.formats, ["VST3", "AudioUnit", "CLAP"]);
         assert!(!h.mach_slot0, "no mach channel in scan mode");
         let f = c.scan(7, format, &plugin(rel)).expect("scanned");
         assert_eq!(
@@ -271,8 +290,8 @@ fn hello_scan_scanned_shutdown_for_the_lab_gain_vst3_and_au() {
         );
         let s: codec::Scanned = f.meta_as().unwrap();
         assert_eq!(s.outcome, ScannedOutcome::Ok, "{name}: {s:?}");
-        assert_eq!(s.classes.len(), 1);
-        assert_eq!(shown(&s.classes[0]), "Summoner Lab Gain");
+        assert_eq!(s.classes.len(), want_count);
+        assert_eq!(shown(&s.classes[0]), want_first);
         c.send(kind::SHUTDOWN, 8, &serde_json::json!({}));
         assert!(
             c.reply(8, Duration::from_secs(5)).is_some(),

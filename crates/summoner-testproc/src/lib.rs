@@ -65,7 +65,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use summoner_proc::{Block, Dsp, Notice, Plugin};
+use summoner_proc::{Block, BlockExt, Dsp, Notice, Plugin};
 use summoner_proto::layout::{
     BF_BAR_START_VALID, BF_LOOP_POINTS_VALID, BF_LOOPING, BF_PLAYING, BF_RECORDING,
 };
@@ -588,9 +588,9 @@ impl Plugin for TestPlugin {
         Box::new(TestDsp {
             plugin: self.0.clone(),
             delay: self.0.cfg.delay,
-            line: [summoner_proc::rt_line(n), summoner_proc::rt_line(n)],
+            line: std::array::from_fn(|_| summoner_proc::rt_line(n)),
             pos: 0,
-            echo: [summoner_proc::rt_line(m), summoner_proc::rt_line(m)],
+            echo: std::array::from_fn(|_| summoner_proc::rt_line(m)),
             epos: 0,
         })
     }
@@ -602,9 +602,9 @@ struct TestDsp {
     /// The delay this processor applies (frames): the description's, or a `RESTART=<n>` cycle's.
     delay: usize,
     /// The lines in the wired arena (made on the message thread, at prepare or a RESTART cycle).
-    line: [runecraft_rt::arena::ArenaSlice<f32>; 2],
+    line: [runecraft_rt::arena::ArenaSlice<f32>; 16],
     pos: usize,
-    echo: [runecraft_rt::arena::ArenaSlice<f32>; 2],
+    echo: [runecraft_rt::arena::ArenaSlice<f32>; 16],
     epos: usize,
 }
 
@@ -649,13 +649,10 @@ impl Dsp for TestDsp {
         if to > 0 {
             let n = (to - 1) as usize;
             self.delay = n;
-            self.line = [
-                summoner_proc::rt_line(n.max(1)),
-                summoner_proc::rt_line(n.max(1)),
-            ];
+            self.line = std::array::from_fn(|_| summoner_proc::rt_line(n.max(1)));
             self.pos = 0;
             let m = self.plugin.cfg.echo.max(1);
-            self.echo = [summoner_proc::rt_line(m), summoner_proc::rt_line(m)];
+            self.echo = std::array::from_fn(|_| summoner_proc::rt_line(m));
             self.epos = 0;
             self.reset();
             self.plugin.latency.store(n as u32, Ordering::Relaxed);
@@ -678,8 +675,25 @@ impl Dsp for TestDsp {
     }
 
     fn process(&mut self, b: &mut Block<'_>) -> bool {
+        self.process_extended(b, &BlockExt::EMPTY)
+    }
+
+    fn process_extended(&mut self, b: &mut Block<'_>, ext: &BlockExt<'_>) -> bool {
         let p = &*self.plugin;
         let cfg = &p.cfg;
+        let apply_param = |idx: u32, val: f32| {
+            let i = idx as usize;
+            if let Some(slot) = p.params.get(i) {
+                slot.store(val.to_bits(), Ordering::Relaxed);
+            } else if let Some(x) = p.xvals.get(i.wrapping_sub(PARAM_NAMES.len())) {
+                x.store(val.to_bits(), Ordering::Relaxed);
+            }
+        };
+        let mut pi = 0usize;
+        while pi < ext.params.len() && ext.params[pi].offset == 0 {
+            apply_param(ext.params[pi].index, ext.params[pi].value);
+            pi += 1;
+        }
         if p.param(1) >= 0.5 {
             summoner_sys::crash::lab_abort();
         }
@@ -705,13 +719,22 @@ impl Dsp for TestDsp {
             spin_for(Duration::from_micros(burn_us as u64));
         }
         let n = b.frames;
-        // `write` says which channels the block touches.
+        // `write` says which channels the block touches (up to 16 when `outputs > 2`).
         let ch = match cfg.write {
-            Write::None => return true,
+            Write::None => {
+                while pi < ext.params.len() {
+                    apply_param(ext.params[pi].index, ext.params[pi].value);
+                    pi += 1;
+                }
+                return true;
+            }
             Write::Ch0 => b.channels.len().min(1),
-            Write::All | Write::Add => b.channels.len().min(2),
+            Write::All | Write::Add => b
+                .channels
+                .len()
+                .min((cfg.io.outputs as usize).clamp(2, self.line.len())),
         };
-        let gain = p.param(0);
+        let mut gain = p.param(0);
         let delay = self.delay;
         let notes = &p.notes;
         let mut held = notes.held.load(Ordering::Relaxed);
@@ -722,6 +745,11 @@ impl Dsp for TestDsp {
         }
         let mut mi = 0;
         for i in 0..n {
+            while pi < ext.params.len() && ext.params[pi].offset as usize <= i {
+                apply_param(ext.params[pi].index, ext.params[pi].value);
+                gain = p.param(0);
+                pi += 1;
+            }
             if cfg.synth {
                 while mi < b.midi.len() && b.midi[mi].offset as usize <= i {
                     let e = &b.midi[mi];
@@ -784,6 +812,10 @@ impl Dsp for TestDsp {
             if cfg.echo > 0 {
                 self.epos = (self.epos + 1) % cfg.echo;
             }
+        }
+        while pi < ext.params.len() {
+            apply_param(ext.params[pi].index, ext.params[pi].value);
+            pi += 1;
         }
         notes.held.store(held, Ordering::Relaxed);
         notes.pedal.store(pedal, Ordering::Relaxed);
@@ -941,5 +973,37 @@ mod tests {
         assert_eq!(p.0.param(0), 2.0, "a refused state is still applied");
         assert!(p.open_editor());
         assert_eq!(p.get_state(), b"FAIL;gain=2;edited");
+    }
+
+    #[test]
+    fn sample_accurate_intra_block_parameter_automation_applies_at_exact_offsets() {
+        let p = TestPlugin::new(cfg(r#"{"gain":"1.0"}"#, 0).unwrap());
+        let mut d = p.prepare(48_000.0, 8);
+        let mut ch = [
+            runecraft_rt::arena::ArenaSlice::filled(summoner_proc::RT_OWNER, 8, 1.0f32),
+            runecraft_rt::arena::ArenaSlice::filled(summoner_proc::RT_OWNER, 8, 1.0f32),
+        ];
+        let params = [
+            summoner_proc::ParamChange::at(0, 0.25, 0),
+            summoner_proc::ParamChange::at(0, 0.5, 3),
+            summoner_proc::ParamChange::at(0, 0.75, 6),
+        ];
+        assert!(d.process_extended(
+            &mut Block {
+                frames: 8,
+                channels: &mut ch,
+                midi: &[],
+                transport: &summoner_proc::Transport::default(),
+            },
+            &BlockExt {
+                params: &params,
+                ..BlockExt::EMPTY
+            },
+        ));
+        assert_eq!(
+            ch[0].to_vec(),
+            vec![0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 0.75, 0.75]
+        );
+        assert_eq!(p.param_value(0), 0.75);
     }
 }

@@ -101,8 +101,16 @@ pub const H_OUT_OFF: usize = 80;
 pub const H_MIDI_OFF: usize = 84;
 /// Header: `param_off`, the parameter plane's offset from a slot's base.
 pub const H_PARAM_OFF: usize = 88;
+/// Header: `aux_in_channels`, the auxiliary (sidechain) input channels, at most [`MAX_CHANNELS`].
+pub const H_AUX_IN_CH: usize = 92;
+/// Header: `aux_in_off`, the auxiliary input plane's offset from a slot's base.
+pub const H_AUX_IN_OFF: usize = 96;
+/// Header: `note_expr_off`, the note-expression plane's offset from a slot's base.
+pub const H_NOTE_EXPR_OFF: usize = 100;
+/// Header: `sysex_off`, the SysEx plane's offset from a slot's base.
+pub const H_SYSEX_OFF: usize = 104;
 /// Header: reserved to the end of the line, written 0.
-pub const H_RESERVED: usize = 92;
+pub const H_RESERVED: usize = 108;
 
 /// Header flags.
 pub const FLAG_RENDER: u32 = 1 << 0;
@@ -149,7 +157,9 @@ pub const S_MIDI_COUNT: usize = 16;
 pub const S_PARAM_COUNT: usize = 20;
 /// Request: `time_sig`, `numerator | denominator << 16`.
 pub const S_TIME_SIG: usize = 24;
-/// Request: reserved, written 0.
+/// Request: `note_expr_count`, at most [`MAX_NOTE_EXPRESSIONS`].
+pub const S_NOTE_EXPR_COUNT: usize = 28;
+/// Alias for the slot offset at +28 (formerly reserved, now [`S_NOTE_EXPR_COUNT`]).
 pub const S_RESERVED0: usize = 28;
 /// Request: `ppq`, the block's position in quarter notes (`f64` bits).
 pub const S_PPQ: usize = 32;
@@ -167,8 +177,10 @@ pub const S_LOOP_END_PPQ: usize = 72;
 pub const S_BAR_START_PPQ: usize = 80;
 /// Request: `output_host_time`, when the block is heard, in host ticks.
 pub const S_OUTPUT_HOST_TIME: usize = 88;
+/// Request: `sysex_count`, at most [`MAX_SYSEX`].
+pub const S_SYSEX_COUNT: usize = 96;
 /// Request: reserved to the end of the line, written 0.
-pub const S_RESERVED1: usize = 96;
+pub const S_RESERVED1: usize = 100;
 
 // Slot response line [128, 256), child -> supervisor.
 /// Response: `echo_seq`, the seq the child processed into this slot.
@@ -215,24 +227,353 @@ pub const ST_THREW: u32 = 1 << 2;
 /// bypass; a quarantined slot never sets it). Not a miss: the block plays, and the host application counts `bridgeSlotBypassed`.
 pub const ST_BYPASSED: u32 = 1 << 3;
 
-/// A MIDI record `{offset u32, bytes u32, data[16]}` and a parameter change `{id u32, value f32}`.
+/// A MIDI record `{offset u32, bytes u32, data[16]}`.
 pub const MIDI_RECORD: usize = 24;
-/// The size of a parameter change record `{id u32, value f32}`.
-pub const PARAM_RECORD: usize = 8;
+/// The size of a parameter change record `{id u32, value f32, offset u32}`.
+pub const PARAM_RECORD: usize = 12;
+/// The size of a per-note expression record `{offset u32, kind u16, channel u8, key u8, note_id i32, flags u32, value f64}`.
+pub const NOTE_EXPR_RECORD: usize = 24;
+/// The maximum payload length in bytes of one SysEx record in the SysEx plane.
+pub const MAX_SYSEX_BYTES: usize = 256;
+/// The size of one SysEx record `{offset u32, bytes u32, data[256]}`.
+pub const SYSEX_RECORD: usize = 8 + MAX_SYSEX_BYTES;
 
 // Limits.
 /// The most frames of one block.
 pub const MAX_FRAMES: u32 = 8192;
-/// The most channels in or out.
-pub const MAX_CHANNELS: u32 = 8;
+/// The most channels in or out (supports 7.1.4 spatial audio at 12 channels and 3rd-order Ambisonics at 16 channels).
+pub const MAX_CHANNELS: u32 = 16;
 /// The most MIDI records of one block.
 pub const MAX_MIDI: u32 = 1024;
 /// The most parameter changes of one block.
-pub const MAX_PARAMS: u32 = 64;
+pub const MAX_PARAMS: u32 = 256;
+/// The most per-note expression records of one block.
+pub const MAX_NOTE_EXPRESSIONS: u32 = 256;
+/// The most bounded SysEx messages of one block.
+pub const MAX_SYSEX: u32 = 16;
+/// The longest dry-delay compensation capacity in frames (one second of lookahead at 384 kHz).
+pub const MAX_DRY_LATENCY: usize = 384_000;
 /// The most slots of one chain.
 pub const MAX_SLOTS: usize = 32;
 /// `tap_slot`'s value for no tap.
 pub const NO_TAP: u32 = u32::MAX;
+
+/// Scales dry-delay compensation capacity to one second at `sample_rate`, clamped to `48_000..=MAX_DRY_LATENCY`.
+#[inline]
+pub fn dry_latency_for_rate(sample_rate: f64) -> usize {
+    if sample_rate.is_finite() && sample_rate > 0.0 {
+        (sample_rate.ceil() as usize).clamp(48_000, MAX_DRY_LATENCY)
+    } else {
+        MAX_DRY_LATENCY
+    }
+}
+
+/// Rounds `frames` up to a multiple of 32 (minimum 32, clamped to [`MAX_FRAMES`]).
+#[inline]
+pub const fn round_max_frames(frames: u32) -> u32 {
+    let min = if frames < 32 { 32 } else { frames };
+    let rounded = min.div_ceil(32) * 32;
+    if rounded > MAX_FRAMES {
+        MAX_FRAMES
+    } else {
+        rounded
+    }
+}
+
+/// One sample-accurate parameter change in a block: `id` (`slot << 24 | index`, or a slot-local index), normalized
+/// `value` (`0.0..=1.0`), and 0-indexed sample frame `offset` within the block.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ParamChange {
+    /// The parameter identifier (`slot << 24 | index` on the region wire, or a slot-local index).
+    pub id: u32,
+    /// The normalized value (`0.0..=1.0`).
+    pub value: f32,
+    /// The 0-indexed frame offset within the current audio block.
+    pub offset: u32,
+}
+
+impl ParamChange {
+    /// A parameter change at frame offset `0`.
+    #[inline]
+    pub const fn new(id: u32, value: f32) -> ParamChange {
+        ParamChange {
+            id,
+            value,
+            offset: 0,
+        }
+    }
+
+    /// A parameter change at 0-indexed frame `offset` within the current block.
+    #[inline]
+    pub const fn at(id: u32, value: f32, offset: u32) -> ParamChange {
+        ParamChange { id, value, offset }
+    }
+
+    /// A parameter change targeting `slot` and `index` (`slot << 24 | index`) at frame `offset`.
+    #[inline]
+    pub const fn for_slot(slot: u8, index: u32, value: f32, offset: u32) -> ParamChange {
+        ParamChange {
+            id: ((slot as u32) << 24) | (index & 0x00ff_ffff),
+            value,
+            offset,
+        }
+    }
+
+    /// The slot index (`id >> 24`).
+    #[inline]
+    pub const fn slot(self) -> usize {
+        (self.id >> 24) as usize
+    }
+
+    /// The slot-local parameter index (`id & 0x00ff_ffff`).
+    #[inline]
+    pub const fn index(self) -> u32 {
+        self.id & 0x00ff_ffff
+    }
+
+    /// Encodes this record into its three `u32` wire words.
+    #[inline]
+    pub fn to_words(self) -> [u32; 3] {
+        [self.id, self.value.clamp(0.0, 1.0).to_bits(), self.offset]
+    }
+
+    /// Decodes a parameter change from its three `u32` wire words.
+    #[inline]
+    pub fn from_words(words: [u32; 3]) -> ParamChange {
+        ParamChange {
+            id: words[0],
+            value: f32::from_bits(words[1]),
+            offset: words[2],
+        }
+    }
+}
+
+impl From<(u32, f32)> for ParamChange {
+    #[inline]
+    fn from((id, value): (u32, f32)) -> ParamChange {
+        ParamChange::new(id, value)
+    }
+}
+
+impl From<(u32, f32, u32)> for ParamChange {
+    #[inline]
+    fn from((id, value, offset): (u32, f32, u32)) -> ParamChange {
+        ParamChange::at(id, value, offset)
+    }
+}
+
+/// The dimension of an MPE or per-note expression event.
+#[repr(u16)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NoteExpressionKind {
+    /// Per-note linear gain (`0.0..=4.0`, where `1.0` is unity `0 dB`).
+    #[default]
+    Volume = 0,
+    /// Per-note stereo pan (`0.0` left, `0.5` center, `1.0` right).
+    Pan = 1,
+    /// Per-note tuning offset in semitones (`-120.0..=120.0`, `0.0` centered).
+    Tuning = 2,
+    /// Per-note vibrato depth (`0.0..=1.0`).
+    Vibrato = 3,
+    /// Per-note expression level (`0.0..=1.0`).
+    Expression = 4,
+    /// Per-note brightness / MPE timbre (`0.0..=1.0`).
+    Brightness = 5,
+    /// Per-note pressure / MPE aftertouch (`0.0..=1.0`).
+    Pressure = 6,
+}
+
+impl NoteExpressionKind {
+    /// The wire code of this expression kind.
+    #[inline]
+    pub const fn code(self) -> u16 {
+        self as u16
+    }
+
+    /// Decodes a wire code into its expression kind (`None` for an unknown code).
+    #[inline]
+    pub const fn from_code(code: u16) -> Option<NoteExpressionKind> {
+        match code {
+            0 => Some(NoteExpressionKind::Volume),
+            1 => Some(NoteExpressionKind::Pan),
+            2 => Some(NoteExpressionKind::Tuning),
+            3 => Some(NoteExpressionKind::Vibrato),
+            4 => Some(NoteExpressionKind::Expression),
+            5 => Some(NoteExpressionKind::Brightness),
+            6 => Some(NoteExpressionKind::Pressure),
+            _ => None,
+        }
+    }
+}
+
+/// One MPE or per-note expression event in a block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoteExpression {
+    /// The 0-indexed frame offset within the current block.
+    pub offset: u32,
+    /// Which per-note dimension is modulated.
+    pub kind: NoteExpressionKind,
+    /// The MIDI channel (`0..16`, or `0xff` for wildcard).
+    pub channel: u8,
+    /// The MIDI note key (`0..128`, or `0xff` for wildcard).
+    pub key: u8,
+    /// An explicit voice/note identifier (`-1` when addressed by `(channel, key)`).
+    pub note_id: i32,
+    /// The expression value (see [`NoteExpressionKind`] for each dimension's range).
+    pub value: f64,
+}
+
+impl Default for NoteExpression {
+    fn default() -> NoteExpression {
+        NoteExpression {
+            offset: 0,
+            kind: NoteExpressionKind::Volume,
+            channel: 0,
+            key: 0,
+            note_id: -1,
+            value: 0.0,
+        }
+    }
+}
+
+impl NoteExpression {
+    /// A per-note expression addressed by `(channel, key)` (`note_id = -1`) at frame `offset`.
+    #[inline]
+    pub const fn new(
+        offset: u32,
+        kind: NoteExpressionKind,
+        channel: u8,
+        key: u8,
+        value: f64,
+    ) -> NoteExpression {
+        NoteExpression {
+            offset,
+            kind,
+            channel,
+            key,
+            note_id: -1,
+            value,
+        }
+    }
+
+    /// A per-note expression carrying an explicit `note_id` at frame `offset`.
+    #[inline]
+    pub const fn with_note_id(
+        offset: u32,
+        kind: NoteExpressionKind,
+        channel: u8,
+        key: u8,
+        note_id: i32,
+        value: f64,
+    ) -> NoteExpression {
+        NoteExpression {
+            offset,
+            kind,
+            channel,
+            key,
+            note_id,
+            value,
+        }
+    }
+
+    /// Encodes this record into six little-endian `u32` wire words (`24` bytes).
+    #[inline]
+    pub fn to_words(self) -> [u32; 6] {
+        let bits = self.value.to_bits();
+        let meta = u32::from(self.kind.code())
+            | (u32::from(self.channel) << 16)
+            | (u32::from(self.key) << 24);
+        [
+            self.offset,
+            meta,
+            self.note_id as u32,
+            0,
+            bits as u32,
+            (bits >> 32) as u32,
+        ]
+    }
+
+    /// Decodes six `u32` wire words into a [`NoteExpression`] (`None` if the kind code is unknown or `value` is not finite).
+    #[inline]
+    pub fn from_words(w: [u32; 6]) -> Option<NoteExpression> {
+        let kind = NoteExpressionKind::from_code((w[1] & 0xffff) as u16)?;
+        let channel = ((w[1] >> 16) & 0xff) as u8;
+        let key = ((w[1] >> 24) & 0xff) as u8;
+        let value = f64::from_bits(u64::from(w[4]) | (u64::from(w[5]) << 32));
+        if !value.is_finite() {
+            return None;
+        }
+        Some(NoteExpression {
+            offset: w[0],
+            kind,
+            channel,
+            key,
+            note_id: w[2] as i32,
+            value,
+        })
+    }
+}
+
+/// A borrowed SysEx message scheduled at a 0-indexed frame `offset` within a block (bounded to [`MAX_SYSEX_BYTES`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SysExEvent<'a> {
+    /// The 0-indexed frame offset within the current block.
+    pub offset: u32,
+    /// The SysEx payload bytes (clamped or validated to at most [`MAX_SYSEX_BYTES`]).
+    pub data: &'a [u8],
+}
+
+impl<'a> SysExEvent<'a> {
+    /// A SysEx payload scheduled at frame `offset`.
+    #[inline]
+    pub const fn new(offset: u32, data: &'a [u8]) -> SysExEvent<'a> {
+        SysExEvent { offset, data }
+    }
+}
+
+/// An owned, fixed-capacity SysEx record (`Copy`, suitable for pre-allocated realtime buffers).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SysExPacket {
+    /// The 0-indexed frame offset within the current block.
+    pub offset: u32,
+    /// How many bytes of `data` are active (`0..=MAX_SYSEX_BYTES`).
+    pub len: u16,
+    /// The bounded SysEx payload bytes.
+    pub data: [u8; MAX_SYSEX_BYTES],
+}
+
+impl Default for SysExPacket {
+    fn default() -> SysExPacket {
+        SysExPacket {
+            offset: 0,
+            len: 0,
+            data: [0u8; MAX_SYSEX_BYTES],
+        }
+    }
+}
+
+impl SysExPacket {
+    /// Copies `bytes` (truncated to [`MAX_SYSEX_BYTES`]) into a fixed-capacity packet at `offset`.
+    #[inline]
+    pub fn from_bytes(offset: u32, bytes: &[u8]) -> SysExPacket {
+        let n = bytes.len().min(MAX_SYSEX_BYTES);
+        let mut data = [0u8; MAX_SYSEX_BYTES];
+        data[..n].copy_from_slice(&bytes[..n]);
+        SysExPacket {
+            offset,
+            len: n as u16,
+            data,
+        }
+    }
+
+    /// The active SysEx payload slice.
+    #[inline]
+    pub fn payload(&self) -> &[u8] {
+        &self.data[..usize::from(self.len).min(MAX_SYSEX_BYTES)]
+    }
+}
 
 // The child page (for attribution): one 16 KiB page. Lines 0-3: the ring-group hub words (supervisor -> child). From 1,024
 // the child's status record and its own counters (child -> supervisor).
@@ -314,12 +655,13 @@ pub const F_BLOB_LEN: usize = 20;
 pub const FRAME_HEADER: usize = 24;
 
 const _: () = {
-    assert!(H_RESERVED + 9 * 4 == DOORBELL_LINE);
+    assert!(H_RESERVED + 5 * 4 == DOORBELL_LINE);
     assert!(D_RESERVED + 14 * 8 == ACK_LINE);
     assert!(A_HIST + HIST_BUCKETS * 4 == A_RESERVED);
     assert!(A_RESERVED + 4 * 8 == SLOTS_BASE);
-    assert!(S_RESERVED1 + 4 * 8 == LINE);
-    assert!(S_OUTPUT_HOST_TIME + 8 == S_RESERVED1);
+    assert!(S_RESERVED1 + 7 * 4 == LINE);
+    assert!(S_OUTPUT_HOST_TIME + 8 == S_SYSEX_COUNT);
+    assert!(S_SYSEX_COUNT + 4 == S_RESERVED1);
     assert!(R_RESERVED + 23 * 4 == PLANES);
     assert!(H_CHAIN_KEY.is_multiple_of(8) && H_SAMPLE_RATE.is_multiple_of(8));
     assert!(D_SEQ.is_multiple_of(8) && A_ACK.is_multiple_of(8) && R_ECHO.is_multiple_of(8));
@@ -337,6 +679,8 @@ pub struct Geometry {
     pub ch_in: u32,
     /// The output channels.
     pub ch_out: u32,
+    /// Optional auxiliary (sidechain) input channels (`0` when absent, at most [`MAX_CHANNELS`]).
+    pub aux_in_channels: u32,
     /// The most MIDI records of one block.
     pub max_midi: u32,
     /// The most parameter changes of one block.
@@ -365,16 +709,28 @@ impl std::fmt::Display for GeometryError {
 impl std::error::Error for GeometryError {}
 
 impl Geometry {
-    /// The common stereo chain: 2 / 2 channels, 1,024 MIDI records, 64 params, no tap.
+    /// The common stereo chain: 2 / 2 channels, 0 auxiliary inputs, 1,024 MIDI records, 256 params, no tap.
     pub fn stereo(max_frames: u32) -> Geometry {
         Geometry {
             max_frames,
             ch_in: 2,
             ch_out: 2,
+            aux_in_channels: 0,
             max_midi: MAX_MIDI,
             max_params: MAX_PARAMS,
             tap_slot: NO_TAP,
         }
+    }
+
+    /// [`Geometry::stereo`] with `max_frames` rounded up to a multiple of 32 (minimum 32).
+    pub fn stereo_rounded(max_frames: u32) -> Geometry {
+        Geometry::stereo(round_max_frames(max_frames))
+    }
+
+    /// Returns a copy of this geometry with `max_frames` rounded up to a multiple of 32 (minimum 32).
+    pub const fn with_rounded_frames(mut self) -> Geometry {
+        self.max_frames = round_max_frames(self.max_frames);
+        self
     }
 
     /// The geometry's limits: an error names the first one broken.
@@ -387,11 +743,17 @@ impl Geometry {
                 "maxFrames must be a multiple of 32 in 32..=8192",
             ));
         }
-        if self.ch_in > MAX_CHANNELS || self.ch_out == 0 || self.ch_out > MAX_CHANNELS {
-            return Err(GeometryError("chIn <= 8, 1 <= chOut <= 8"));
+        if self.ch_in > MAX_CHANNELS
+            || self.ch_out == 0
+            || self.ch_out > MAX_CHANNELS
+            || self.aux_in_channels > MAX_CHANNELS
+        {
+            return Err(GeometryError(
+                "chIn <= 16, 1 <= chOut <= 16, auxInChannels <= 16",
+            ));
         }
         if self.max_midi > MAX_MIDI || self.max_params > MAX_PARAMS {
-            return Err(GeometryError("maxMidi <= 1024, maxParams <= 64"));
+            return Err(GeometryError("maxMidi <= 1024, maxParams <= 256"));
         }
         if self.tap_slot != NO_TAP && self.tap_slot as usize >= MAX_SLOTS {
             return Err(GeometryError("tapSlot < 32 or none"));
@@ -412,9 +774,15 @@ impl Geometry {
     }
 
     #[inline]
+    /// The auxiliary (sidechain) input plane's offset from a slot's base.
+    pub fn aux_in_off(&self) -> usize {
+        self.out_off() + (self.ch_out * self.max_frames) as usize * 4
+    }
+
+    #[inline]
     /// The MIDI plane's offset from a slot's base.
     pub fn midi_off(&self) -> usize {
-        self.out_off() + (self.ch_out * self.max_frames) as usize * 4
+        self.aux_in_off() + (self.aux_in_channels * self.max_frames) as usize * 4
     }
 
     #[inline]
@@ -423,10 +791,22 @@ impl Geometry {
         self.midi_off() + self.max_midi as usize * MIDI_RECORD
     }
 
-    /// round₁₂₈(256 + (chIn + chOut) × maxFrames × 4 + maxMidi × 24 + maxParams × 8).
+    #[inline]
+    /// The per-note expression plane's offset from a slot's base (8-byte aligned).
+    pub fn note_expr_off(&self) -> usize {
+        (self.param_off() + self.max_params as usize * PARAM_RECORD).div_ceil(8) * 8
+    }
+
+    #[inline]
+    /// The bounded SysEx plane's offset from a slot's base.
+    pub fn sysex_off(&self) -> usize {
+        self.note_expr_off() + MAX_NOTE_EXPRESSIONS as usize * NOTE_EXPR_RECORD
+    }
+
+    /// The total bytes of one slot, rounded up to a 128-byte cache line.
     #[inline]
     pub fn slot_bytes(&self) -> usize {
-        (self.param_off() + self.max_params as usize * PARAM_RECORD).div_ceil(LINE) * LINE
+        (self.sysex_off() + MAX_SYSEX as usize * SYSEX_RECORD).div_ceil(LINE) * LINE
     }
 
     #[inline]
@@ -561,10 +941,10 @@ pub const HEADER_FIELDS: &[Field] = &[
         1,
         "<= 8192, a multiple of 32",
     ),
-    f("ch_in", H_CH_IN, U32, 1, "<= 8"),
-    f("ch_out", H_CH_OUT, U32, 1, "<= 8"),
+    f("ch_in", H_CH_IN, U32, 1, "<= 16"),
+    f("ch_out", H_CH_OUT, U32, 1, "<= 16"),
     f("max_midi", H_MAX_MIDI, U32, 1, "<= 1024"),
-    f("max_params", H_MAX_PARAMS, U32, 1, "<= 64"),
+    f("max_params", H_MAX_PARAMS, U32, 1, "<= 256"),
     f(
         "tap_slot",
         H_TAP_SLOT,
@@ -577,7 +957,7 @@ pub const HEADER_FIELDS: &[Field] = &[
         H_SLOT_BYTES,
         U32,
         1,
-        "round128(256 + (in+out) x maxFrames x 4 + maxMidi x 24 + maxParams x 8)",
+        "round128(sysex_off + 16 x 264)",
     ),
     f("slot_off0", H_SLOT_OFF0, U32, 1, "384"),
     f("slot_off1", H_SLOT_OFF1, U32, 1, "384 + slot_bytes"),
@@ -591,7 +971,11 @@ pub const HEADER_FIELDS: &[Field] = &[
     f("out_off", H_OUT_OFF, U32, 1, ""),
     f("midi_off", H_MIDI_OFF, U32, 1, ""),
     f("param_off", H_PARAM_OFF, U32, 1, ""),
-    f("reserved", H_RESERVED, Reserved32, 9, "0"),
+    f("aux_in_channels", H_AUX_IN_CH, U32, 1, "<= 16"),
+    f("aux_in_off", H_AUX_IN_OFF, U32, 1, ""),
+    f("note_expr_off", H_NOTE_EXPR_OFF, U32, 1, ""),
+    f("sysex_off", H_SYSEX_OFF, U32, 1, ""),
+    f("reserved", H_RESERVED, Reserved32, 5, "0"),
 ];
 
 /// The doorbell line's fields.
@@ -680,7 +1064,7 @@ pub const REQUEST_FIELDS: &[Field] = &[
     f("midi_count", S_MIDI_COUNT, U32, 1, "<= max_midi"),
     f("param_count", S_PARAM_COUNT, U32, 1, "<= max_params"),
     f("time_sig", S_TIME_SIG, U32, 1, "num | den << 16"),
-    f("reserved0", S_RESERVED0, Reserved32, 1, "0"),
+    f("note_expr_count", S_NOTE_EXPR_COUNT, U32, 1, "<= 256"),
     f("ppq", S_PPQ, F64Bits, 1, ""),
     f("bpm", S_BPM, F64Bits, 1, ""),
     f("time_seconds", S_TIME_SECONDS, F64Bits, 1, ""),
@@ -689,7 +1073,8 @@ pub const REQUEST_FIELDS: &[Field] = &[
     f("loop_end_ppq", S_LOOP_END_PPQ, F64Bits, 1, ""),
     f("bar_start_ppq", S_BAR_START_PPQ, F64Bits, 1, ""),
     f("output_host_time", S_OUTPUT_HOST_TIME, U64, 1, "host ticks"),
-    f("reserved1", S_RESERVED1, Reserved64, 4, "0"),
+    f("sysex_count", S_SYSEX_COUNT, U32, 1, "<= 16"),
+    f("reserved1", S_RESERVED1, Reserved32, 7, "0"),
     f(
         "echo_seq",
         R_ECHO,
@@ -748,6 +1133,25 @@ pub const MIDI_FIELDS: &[Field] = &[
 pub const PARAM_FIELDS: &[Field] = &[
     f("id", 0, U32, 1, "slot << 24 | index"),
     f("value", 4, F32Bits, 1, "0..1"),
+    f("offset", 8, U32, 1, "frame offset in the block"),
+];
+
+/// A per-note expression record's fields.
+pub const NOTE_EXPR_FIELDS: &[Field] = &[
+    f("offset", 0, U32, 1, "frame offset in the block"),
+    f("kind", 4, U16, 1, "NoteExpressionKind code"),
+    f("channel", 6, Bytes, 1, "MIDI channel 0..15"),
+    f("key", 7, Bytes, 1, "MIDI note 0..127 (0xff = any)"),
+    f("note_id", 8, U32, 1, "i32 note identifier bits"),
+    f("flags", 12, Reserved32, 1, "0"),
+    f("value", 16, F64Bits, 1, "expression value as f64 bits"),
+];
+
+/// A bounded SysEx record's fields.
+pub const SYSEX_FIELDS: &[Field] = &[
+    f("offset", 0, U32, 1, "frame offset in the block"),
+    f("bytes", 4, U32, 1, "<= 256"),
+    f("data", 8, Bytes, MAX_SYSEX_BYTES, "the SysEx bytes"),
 ];
 
 /// The child page's fields.
@@ -918,6 +1322,18 @@ pub const SECTIONS: &[Section] = &[
         doc: "One parameter change of the param plane",
     },
     Section {
+        tag: "note_expr",
+        size: NOTE_EXPR_RECORD,
+        fields: NOTE_EXPR_FIELDS,
+        doc: "One per-note expression record of the note_expr plane",
+    },
+    Section {
+        tag: "sysex",
+        size: SYSEX_RECORD,
+        fields: SYSEX_FIELDS,
+        doc: "One bounded SysEx record of the sysex plane",
+    },
+    Section {
         tag: "child_page",
         size: P_WG_JOINED + 8,
         fields: CHILD_PAGE_FIELDS,
@@ -939,18 +1355,18 @@ mod tests {
     #[test]
     fn the_adr_sizes_hold() {
         let g = Geometry::stereo(512);
-        assert_eq!(g.slot_bytes(), 33_536);
-        assert_eq!(g.region_bytes(), 67_456);
-        assert_eq!(g.mapped_bytes(), 80 * 1024);
+        assert_eq!(g.slot_bytes(), 46_464);
+        assert_eq!(g.region_bytes(), 93_312);
+        assert_eq!(g.mapped_bytes(), 96 * 1024);
         let big = Geometry {
             max_frames: 8192,
-            ch_in: 8,
-            ch_out: 8,
+            ch_in: 16,
+            ch_out: 16,
             ..Geometry::stereo(8192)
         };
-        assert_eq!(big.slot_bytes(), 549_632);
-        assert_eq!(big.region_bytes(), 1_099_648);
-        assert_eq!(big.mapped_bytes(), 1088 * 1024);
+        assert_eq!(big.slot_bytes(), 1_086_848);
+        assert_eq!(big.region_bytes(), 2_174_080);
+        assert_eq!(big.mapped_bytes(), 2128 * 1024);
         assert!(g.out_off().is_multiple_of(128) && g.midi_off().is_multiple_of(128));
     }
 
@@ -975,15 +1391,55 @@ mod tests {
     #[test]
     fn bad_geometries_are_refused() {
         assert!(Geometry::stereo(100).validate().is_err());
+        assert!(Geometry::stereo_rounded(100).validate().is_ok());
+        assert_eq!(round_max_frames(0), 32);
+        assert_eq!(round_max_frames(1), 32);
+        assert_eq!(round_max_frames(32), 32);
+        assert_eq!(round_max_frames(33), 64);
+        assert_eq!(round_max_frames(100), 128);
         assert!(Geometry::stereo(16384).validate().is_err());
         assert!(
             Geometry {
-                ch_out: 9,
+                ch_out: 16,
+                aux_in_channels: 2,
+                ..Geometry::stereo(512)
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            Geometry {
+                ch_out: 17,
+                ..Geometry::stereo(512)
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Geometry {
+                aux_in_channels: 17,
                 ..Geometry::stereo(512)
             }
             .validate()
             .is_err()
         );
         assert!(Geometry::stereo(64).validate().is_ok());
+    }
+
+    #[test]
+    fn wire_records_round_trip() {
+        let p = ParamChange::for_slot(3, 255, 0.75, 47);
+        assert_eq!(p.slot(), 3);
+        assert_eq!(p.index(), 255);
+        assert_eq!(ParamChange::from_words(p.to_words()), p);
+
+        let expr = NoteExpression::with_note_id(19, NoteExpressionKind::Tuning, 2, 60, 42, -3.5);
+        assert_eq!(NoteExpression::from_words(expr.to_words()), Some(expr));
+        assert_eq!(dry_latency_for_rate(48_000.0), 48_000);
+        assert_eq!(dry_latency_for_rate(384_000.0), 384_000);
+
+        let pkt = SysExPacket::from_bytes(11, &[0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7]);
+        assert_eq!(pkt.offset, 11);
+        assert_eq!(pkt.payload(), &[0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7]);
     }
 }

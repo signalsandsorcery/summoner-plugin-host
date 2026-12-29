@@ -175,14 +175,17 @@ fn a_block_the_chain_cannot_carry_leaves_nothing_behind() {
     s.block_frames = 64;
     let mut pass = open(s);
     let ones = [1.0; 96];
-    let e = block(&mut pass, [&ones; 2], &[], &[]).unwrap_err();
+    // A mismatched right buffer shorter than the block is refused by the worker after `OfflinePass`
+    // resized its output planes, and `render_block` truncates them back to 0.
+    let e = block(&mut pass, [&ones[..64], &ones[..32]], &[], &[]).unwrap_err();
     assert!(matches!(e, OfflineError::Invalid(_)), "{e:?}");
     assert_eq!(pass.rendered(), 0);
-    block(&mut pass, [&ones[..64]; 2], &[], &[]).unwrap();
+    // An oversized 96-frame block over a 64-frame region is sliced into 64 + 32 frames and succeeds.
+    block(&mut pass, [&ones; 2], &[], &[]).unwrap();
     let sound = pass.finish().unwrap();
     assert_eq!(
         (&sound.left[..], &sound.right[..]),
-        (&[0.5; 64][..], &[0.5; 64][..])
+        (&[0.5; 96][..], &[0.5; 96][..])
     );
 }
 

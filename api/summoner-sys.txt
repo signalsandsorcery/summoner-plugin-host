@@ -156,6 +156,7 @@ pub struct summoner_sys::images::ForeignImages(pub alloc::vec::Vec<std::path::Pa
 pub struct summoner_sys::workgroup::JoinToken {private fields}
 pub struct summoner_sys::workgroup::Workgroup(_);
 pub variant summoner_sys::bundle::Format::Au
+pub variant summoner_sys::bundle::Format::Clap
 pub variant summoner_sys::bundle::Format::Vst3
 pub variant summoner_sys::bundle::Refusal::HardLink(std::path::PathBuf)
 pub variant summoner_sys::bundle::Refusal::NoRoots

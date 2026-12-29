@@ -505,7 +505,9 @@ impl Chain {
         let s = Scratch::new(
             mf,
             nbuf,
+            this.geo.aux_in_channels as usize,
             this.geo.max_midi as usize + 16,
+            this.geo.max_params as usize,
             this.stats,
             rt,
             faders,
@@ -524,7 +526,13 @@ impl Chain {
                     this.rt_unwired.fetch_add(1, Ordering::Relaxed);
                 }
             };
-            for b in s.bufs.iter().chain(s.byp.iter()).chain(s.byp_old.iter()) {
+            for b in s
+                .bufs
+                .iter()
+                .chain(s.byp.iter())
+                .chain(s.byp_old.iter())
+                .chain(s.aux_bufs.iter())
+            {
                 check(b.as_ptr().cast(), std::mem::size_of_val(&**b));
             }
             check(s.bufs.as_ptr().cast(), std::mem::size_of_val(&*s.bufs));
@@ -534,8 +542,28 @@ impl Chain {
                 std::mem::size_of_val(&*s.byp_old),
             );
             check(
+                s.aux_bufs.as_ptr().cast(),
+                std::mem::size_of_val(&*s.aux_bufs),
+            );
+            check(
                 s.midi.storage().as_ptr().cast(),
                 std::mem::size_of_val(s.midi.storage()),
+            );
+            check(
+                s.params.storage().as_ptr().cast(),
+                std::mem::size_of_val(s.params.storage()),
+            );
+            check(
+                s.slot_params.storage().as_ptr().cast(),
+                std::mem::size_of_val(s.slot_params.storage()),
+            );
+            check(
+                s.note_exprs.storage().as_ptr().cast(),
+                std::mem::size_of_val(s.note_exprs.storage()),
+            );
+            check(
+                s.sysex.storage().as_ptr().cast(),
+                std::mem::size_of_val(s.sysex.storage()),
             );
             check(
                 s.stats.storage().as_ptr().cast(),
@@ -836,6 +864,14 @@ pub use summoner_proc::RT_OWNER;
 
 pub use summoner_proc::RtVec;
 
+#[derive(Clone, Copy, Default)]
+struct SlotParamChange {
+    slot: usize,
+    change: summoner_proc::ParamChange,
+}
+
+impl runecraft_rt::arena::RtMem for SlotParamChange {}
+
 /// The chain thread's working set, all of it in runecraft-rt's wired arena (one wired arena for the realtime path):
 /// built on the message thread at `Chain::start` and moved into the thread, which only borrows it.
 struct Scratch {
@@ -844,7 +880,17 @@ struct Scratch {
     byp: runecraft_rt::arena::ArenaSlice<runecraft_rt::arena::ArenaSlice<f32>>,
     /// The bypass signal at the old latency while a [`BypassTap`] fades a latency move.
     byp_old: runecraft_rt::arena::ArenaSlice<runecraft_rt::arena::ArenaSlice<f32>>,
+    /// Optional auxiliary (sidechain) input buffers (`geo.aux_in_channels` lines of `mf` frames).
+    aux_bufs: runecraft_rt::arena::ArenaSlice<runecraft_rt::arena::ArenaSlice<f32>>,
     midi: RtVec<MidiEvent>,
+    /// Intra-block sample-accurate parameter changes (`offset > 0` or multi-point curves) staged for this block.
+    params: RtVec<SlotParamChange>,
+    /// Per-slot filtered & sorted view of `params`.
+    slot_params: RtVec<summoner_proc::ParamChange>,
+    /// Per-note MPE expression events staged for this block.
+    note_exprs: RtVec<summoner_proc::NoteExpression>,
+    /// Bounded SysEx packets staged for this block.
+    sysex: RtVec<summoner_proc::SysExPacket>,
     /// `--stats`: (hub value, wake-to-run ticks) pairs.
     stats: RtVec<u64>,
     /// This chain thread's diagnostic RT ring (made on the message thread before the thread starts).
@@ -858,12 +904,15 @@ struct Scratch {
 
 impl Scratch {
     /// The working set (message thread): `nbuf` channel buffers and as many bypass buffers of `mf` frames, the MIDI
-    /// buffer, the `--stats` pairs, the slots' faders. The arena's chunks are wired (and prefaulted where a wire is
-    /// refused, counted), so no store in a block faults. The values are zeros: no rendered bit changes.
+    /// buffer, extended event buffers, the `--stats` pairs, the slots' faders. The arena's chunks are wired (and
+    /// prefaulted where a wire is refused, counted), so no store in a block faults.
+    #[allow(clippy::too_many_arguments)]
     fn new(
         mf: usize,
         nbuf: usize,
+        aux_ch: usize,
         midi: usize,
+        max_params: usize,
         stats: bool,
         rt: crate::diag::RtLog,
         faders: impl Iterator<Item = Fader>,
@@ -876,7 +925,17 @@ impl Scratch {
             byp_old: ArenaSlice::from_fn(RT_OWNER, nbuf, |_| {
                 ArenaSlice::filled(RT_OWNER, mf, 0.0f32)
             }),
+            aux_bufs: ArenaSlice::from_fn(RT_OWNER, aux_ch, |_| {
+                ArenaSlice::filled(RT_OWNER, mf, 0.0f32)
+            }),
             midi: RtVec::new(midi, MidiEvent::default()),
+            params: RtVec::new(max_params, SlotParamChange::default()),
+            slot_params: RtVec::new(max_params, summoner_proc::ParamChange::default()),
+            note_exprs: RtVec::new(
+                MAX_NOTE_EXPRESSIONS as usize,
+                summoner_proc::NoteExpression::default(),
+            ),
+            sysex: RtVec::new(MAX_SYSEX as usize, summoner_proc::SysExPacket::default()),
             stats: RtVec::new(if stats { 1 << 20 } else { 0 }, 0u64),
             rt,
             faders: ArenaSlice::from_slice(RT_OWNER, &faders),
@@ -896,6 +955,10 @@ const _: () = {
     assert_rt_mem::<ArenaSlice<u64>>();
     assert_rt_mem::<u64>();
     assert_rt_mem::<RtVec<MidiEvent>>();
+    assert_rt_mem::<RtVec<SlotParamChange>>();
+    assert_rt_mem::<RtVec<summoner_proc::ParamChange>>();
+    assert_rt_mem::<RtVec<summoner_proc::NoteExpression>>();
+    assert_rt_mem::<RtVec<summoner_proc::SysExPacket>>();
     assert_rt_mem::<RtVec<u64>>();
 };
 
@@ -1251,19 +1314,38 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
     let flags = slot.u32(S_BLOCK_FLAGS).load(Ordering::Relaxed);
     let mut status = ST_PROCESSED;
 
-    // Parameters through the region, before the block: `id = slot << 24 | index`.
+    // Parameters through the region: `id = slot << 24 | index`, `value`, `offset`.
+    // Offset-0 single writes go directly through `Plugin::set_param`; parameters with intra-block
+    // `offset > 0` (or multiple intra-block points on the same parameter) are staged in `s.params`
+    // and delivered sample-accurately through `Dsp::process_extended`.
+    let max_off = (frames as u32).saturating_sub(1);
+    s.params.clear();
     let np = slot
         .u32(S_PARAM_COUNT)
         .load(Ordering::Relaxed)
-        .min(geo.max_params);
-    for i in 0..np as usize {
-        let rec = slot.param(i);
-        let id = rec[0].load(Ordering::Relaxed);
-        let (k, idx) = ((id >> 24) as usize, id & 0xff_ffff);
+        .min(geo.max_params) as usize;
+    for i in 0..np {
+        let rec = slot.read_param(i);
+        let (k, idx) = (rec.slot(), rec.index());
+        let v = rec.value;
+        let has_intra = rec.offset > 0
+            || (0..np).any(|j| {
+                if j == i {
+                    return false;
+                }
+                let other = slot.read_param(j);
+                other.id == rec.id && other.offset > 0
+            });
         if let Some(p) = c.slots.get(k).and_then(|e| e.plugin.as_ref()) {
-            let v = f32::from_bits(rec[1].load(Ordering::Relaxed));
             if idx < p.param_count() {
-                p.set_param(idx, v);
+                if has_intra && frames > 0 {
+                    let _ = s.params.push(SlotParamChange {
+                        slot: k,
+                        change: summoner_proc::ParamChange::at(idx, v, rec.offset.min(max_off)),
+                    });
+                } else {
+                    p.set_param(idx, v);
+                }
                 if let Some(e) = c.slots.get(k) {
                     e.param_writes.fetch_add(1, Ordering::Relaxed);
                 }
@@ -1281,6 +1363,17 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
     for (ch, b) in s.bufs.iter_mut().enumerate() {
         if (ch as u32) < geo.ch_in {
             for (x, a) in b.iter_mut().zip(slot.input(ch)).take(frames) {
+                *x = f32::from_bits(a.load(Ordering::Relaxed));
+            }
+        } else {
+            b[..frames].fill(0.0);
+        }
+    }
+
+    // Auxiliary (sidechain) input plane -> `s.aux_bufs`.
+    for (ch, b) in s.aux_bufs.iter_mut().enumerate() {
+        if (ch as u32) < geo.aux_in_channels {
+            for (x, a) in b.iter_mut().zip(slot.aux_input(ch)).take(frames) {
                 *x = f32::from_bits(a.load(Ordering::Relaxed));
             }
         } else {
@@ -1310,9 +1403,7 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
         for (j, w) in rec[2..6].iter().enumerate() {
             data[j * 4..j * 4 + 4].copy_from_slice(&w.load(Ordering::Relaxed).to_le_bytes());
         }
-        let offset = rec[0]
-            .load(Ordering::Relaxed)
-            .min((frames as u32).saturating_sub(1));
+        let offset = rec[0].load(Ordering::Relaxed).min(max_off);
         s.midi.push(MidiEvent { offset, len, data });
     }
     // Stable and in place (insertion): the list is short and mostly ordered; `sort_by_key` would allocate.
@@ -1320,6 +1411,58 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
         let mut j = i;
         while j > 0 && s.midi[j - 1].offset > s.midi[j].offset {
             s.midi.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+
+    // Per-note MPE expression plane -> `s.note_exprs`, sorted stably by offset.
+    s.note_exprs.clear();
+    let n_expr = slot
+        .u32(S_NOTE_EXPR_COUNT)
+        .load(Ordering::Relaxed)
+        .min(MAX_NOTE_EXPRESSIONS) as usize;
+    for i in 0..n_expr {
+        if let Some(ne) = slot.read_note_expr(i)
+            && let Some(kind) = summoner_proc::NoteExpressionKind::from_code(ne.kind.code())
+        {
+            let _ = s.note_exprs.push(summoner_proc::NoteExpression {
+                offset: ne.offset.min(max_off),
+                kind,
+                channel: ne.channel,
+                key: ne.key,
+                note_id: ne.note_id,
+                value: ne.value,
+            });
+        }
+    }
+    for i in 1..s.note_exprs.len() {
+        let mut j = i;
+        while j > 0 && s.note_exprs[j - 1].offset > s.note_exprs[j].offset {
+            s.note_exprs.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+
+    // Bounded SysEx plane -> `s.sysex`, sorted stably by offset.
+    s.sysex.clear();
+    let n_sx = slot
+        .u32(S_SYSEX_COUNT)
+        .load(Ordering::Relaxed)
+        .min(MAX_SYSEX) as usize;
+    for i in 0..n_sx {
+        let pkt = slot.read_sysex(i);
+        let payload = pkt.payload();
+        if !payload.is_empty() {
+            let _ = s.sysex.push(summoner_proc::SysExPacket::from_bytes(
+                pkt.offset.min(max_off),
+                payload,
+            ));
+        }
+    }
+    for i in 1..s.sysex.len() {
+        let mut j = i;
+        while j > 0 && s.sysex[j - 1].offset > s.sysex[j].offset {
+            s.sysex.swap(j - 1, j);
             j -= 1;
         }
     }
@@ -1343,6 +1486,11 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
         run = false;
     }
     if !run {
+        for sp in s.params.iter() {
+            if let Some(p) = c.slots.get(sp.slot).and_then(|e| e.plugin.as_ref()) {
+                p.set_param(sp.change.index, sp.change.value);
+            }
+        }
         if frames > 0 {
             status = ST_SKIPPED; // prepare or release holds the chain: a silent, acked block
         }
@@ -1534,6 +1682,19 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
                 }
                 None => {}
             }
+            s.slot_params.clear();
+            for sp in s.params.iter() {
+                if sp.slot == k {
+                    let _ = s.slot_params.push(sp.change);
+                }
+            }
+            for i in 1..s.slot_params.len() {
+                let mut j = i;
+                while j > 0 && s.slot_params[j - 1].offset > s.slot_params[j].offset {
+                    s.slot_params.swap(j - 1, j);
+                    j -= 1;
+                }
+            }
             if let Some(d) = begun
                 .guard
                 .as_deref_mut()
@@ -1558,12 +1719,20 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
                     if flags & BF_RESET != 0 {
                         d.reset();
                     }
-                    d.process(&mut Block {
-                        frames,
-                        channels: &mut s.bufs[..],
-                        midi: &s.midi,
-                        transport: &transport,
-                    })
+                    d.process_extended(
+                        &mut Block {
+                            frames,
+                            channels: &mut s.bufs[..],
+                            midi: &s.midi,
+                            transport: &transport,
+                        },
+                        &summoner_proc::BlockExt {
+                            aux_inputs: &s.aux_bufs[..],
+                            params: &s.slot_params,
+                            note_expressions: &s.note_exprs,
+                            sysex: &s.sysex,
+                        },
+                    )
                 }))
                 .unwrap_or(false);
                 summoner_plugin::channels::channel_rule_after(
@@ -1577,6 +1746,10 @@ fn process_block(c: &Chain, s: &mut Scratch, n: u64) {
                 }
                 entry.states_taken.store(given, Ordering::Release);
                 r.in_slot().store(0, Ordering::Release);
+            } else {
+                for pc in s.slot_params.iter() {
+                    plugin.set_param(pc.index, pc.value);
+                }
             }
             if composite {
                 let still = handover::Mix::new(fader.xf, handover::FADE, 0, false);
@@ -1709,7 +1882,9 @@ mod prefault_tests {
         let mut s = Scratch::new(
             mf,
             2,
+            0,
             4096,
+            256,
             true,
             crate::diag::RtLog::none(),
             std::iter::empty(),

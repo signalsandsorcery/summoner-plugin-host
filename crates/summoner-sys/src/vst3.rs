@@ -86,7 +86,7 @@ pub const LEGACY_CC: i32 = 3;
 
 /// One input event for the block (summoner_vst3_shim.h's `summoner_vst3_note`, field for field).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Note {
     /// The sample offset of the event in the block.
     pub offset: i32,
@@ -102,10 +102,80 @@ pub struct Note {
     pub control: i16,
     /// The second value of a [`LEGACY_CC`].
     pub value2: i16,
+    /// The VST3 note identifier (`-1` when unassigned).
+    pub note_id: i32,
+}
+
+impl Default for Note {
+    fn default() -> Note {
+        Note {
+            offset: 0,
+            kind: NOTE_ON,
+            channel: 0,
+            pitch: 0,
+            velocity: 0.0,
+            control: 0,
+            value2: 0,
+            note_id: -1,
+        }
+    }
 }
 
 // Plain values.
 impl runecraft_rt::arena::RtMem for Note {}
+
+/// VST3 `NoteExpressionTypeIDs::kVolumeTypeID` (`0..1`, `0.25 = 0 dB`).
+pub const NOTE_EXPR_VOLUME: u32 = 0;
+/// VST3 `NoteExpressionTypeIDs::kPanTypeID` (`0..1`, `0.5 = center`).
+pub const NOTE_EXPR_PAN: u32 = 1;
+/// VST3 `NoteExpressionTypeIDs::kTuningTypeID` (`0..1`, `0.5 = 0 semitones`, `±120 semitones`).
+pub const NOTE_EXPR_TUNING: u32 = 2;
+/// VST3 `NoteExpressionTypeIDs::kVibratoTypeID` (`0..1`).
+pub const NOTE_EXPR_VIBRATO: u32 = 3;
+/// VST3 `NoteExpressionTypeIDs::kExpressionTypeID` (`0..1`).
+pub const NOTE_EXPR_EXPRESSION: u32 = 4;
+/// VST3 `NoteExpressionTypeIDs::kBrightnessTypeID` (`0..1`, MPE timbre).
+pub const NOTE_EXPR_BRIGHTNESS: u32 = 5;
+/// VST3 `NoteExpressionTypeIDs::kCustomStart` (`100000`, per-note pressure).
+pub const NOTE_EXPR_PRESSURE: u32 = 100_000;
+
+/// One `Event::kNoteExpressionValueEvent` for the block (`summoner_vst3_note_expr`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NoteExpr {
+    /// The sample offset in the block.
+    pub offset: i32,
+    /// The VST3 `NoteExpressionTypeID`.
+    pub type_id: u32,
+    /// The target `noteId`.
+    pub note_id: i32,
+    /// The normalized expression value (`0.0..=1.0`).
+    pub value: f64,
+}
+
+impl runecraft_rt::arena::RtMem for NoteExpr {}
+
+/// One `Event::kDataEvent { kMidiSysEx }` for the block (`summoner_vst3_sysex`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SysEx {
+    /// The sample offset in the block.
+    pub offset: i32,
+    /// The payload byte count.
+    pub size: u32,
+    /// Pointer to the SysEx bytes (valid for the duration of `process`).
+    pub bytes: *const u8,
+}
+
+impl Default for SysEx {
+    fn default() -> SysEx {
+        SysEx {
+            offset: 0,
+            size: 0,
+            bytes: std::ptr::null(),
+        }
+    }
+}
 
 /// The block's transport as the shim fills `ProcessContext` (which fields are valid is the caller's decision).
 #[repr(C)]
@@ -151,6 +221,8 @@ pub struct Transport {
 struct RawBlock {
     inputs: *const *const f32,
     num_inputs: i32,
+    aux_inputs: *const *const f32,
+    num_aux_inputs: i32,
     outputs: *const *mut f32,
     num_outputs: i32,
     frames: i32,
@@ -158,6 +230,10 @@ struct RawBlock {
     num_points: i32,
     notes: *const Note,
     num_notes: i32,
+    exprs: *const NoteExpr,
+    num_exprs: i32,
+    sysex: *const SysEx,
+    num_sysex: i32,
     transport: *const Transport,
 }
 
@@ -168,7 +244,7 @@ const REFUSED: i32 = 3;
 const UNSUPPORTED: i32 = 4;
 
 /// The shim's ABI number this extern block was written for: `SUMMONER_VST3_SHIM_ABI` in summoner_vst3_shim.h.
-const SHIM_ABI: i32 = 4;
+const SHIM_ABI: i32 = 5;
 
 unsafe extern "C" {
     fn summoner_vst3_module_open(
@@ -198,8 +274,24 @@ unsafe extern "C" {
         got_out: *mut i32,
         has_events: *mut i32,
     ) -> i32;
+    fn summoner_vst3_plugin_buses_aux(
+        p: *mut RawPlugin,
+        in_ch: i32,
+        aux_in_ch: i32,
+        out_ch: i32,
+        got_in: *mut i32,
+        got_aux_in: *mut i32,
+        got_out: *mut i32,
+        has_events: *mut i32,
+    ) -> i32;
+    fn summoner_vst3_plugin_sample_size(p: *mut RawPlugin) -> i32;
     fn summoner_vst3_shim_abi() -> i32;
-    fn summoner_vst3_rt_bytes(max_points: i32, max_notes: i32) -> usize;
+    fn summoner_vst3_rt_bytes(
+        max_points: i32,
+        max_events: i32,
+        max_frames: i32,
+        f64_channels: i32,
+    ) -> usize;
     fn summoner_vst3_plugin_prepare(
         p: *mut RawPlugin,
         rate: f64,
@@ -546,29 +638,38 @@ impl Drop for Processor {
     }
 }
 
-/// The main buses as arranged.
+/// The main and auxiliary buses as arranged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Buses {
     /// The main input bus's channels (0: no input bus).
     pub inputs: u32,
+    /// The auxiliary (sidechain) input bus's channels (0: no active auxiliary input bus).
+    pub aux_inputs: u32,
     /// The main output bus's channels (0: no output bus).
     pub outputs: u32,
     /// The plugin has an event input bus.
     pub events: bool,
 }
 
-/// The block for [`Processor::process`]: the main buses' channels, the parameter points, the notes, the transport.
+/// The block for [`Processor::process`]: the main and auxiliary buses' channels, parameter points, notes,
+/// per-note expressions, SysEx events, and transport.
 pub struct Block<'a> {
     /// The main input bus's channels (may be empty).
     pub inputs: &'a [*const f32],
+    /// The auxiliary (sidechain) input bus's channels (may be empty).
+    pub aux_inputs: &'a [*const f32],
     /// The main output bus's channels.
     pub outputs: &'a [*mut f32],
     /// The frames in every channel.
     pub frames: usize,
-    /// The parameter points, sorted by id, stably (each id's points in offset order).
+    /// The parameter points, sorted by `(id, offset)`, stably.
     pub points: &'a [Point],
-    /// The input events.
+    /// The input note / CC events.
     pub notes: &'a [Note],
+    /// The per-note MPE expression events.
+    pub exprs: &'a [NoteExpr],
+    /// The bounded SysEx data events.
+    pub sysex: &'a [SysEx],
     /// The block's transport.
     pub transport: &'a Transport,
 }
@@ -582,7 +683,7 @@ impl Instance {
             summoner_vst3_plugin_buses(
                 self.raw.ptr.as_ptr(),
                 ch_in as i32,
-                ch_out as i32,
+                out_ch_cast(ch_out),
                 &mut i,
                 &mut o,
                 &mut e,
@@ -590,9 +691,40 @@ impl Instance {
         })?;
         Ok(Buses {
             inputs: i.max(0) as u32,
+            aux_inputs: 0,
             outputs: o.max(0) as u32,
             events: e != 0,
         })
+    }
+
+    /// Arranges main (`ch_in` / `ch_out`) and optional auxiliary sidechain (`aux_in_ch`) buses.
+    pub fn buses_with_aux(&self, ch_in: u32, aux_in_ch: u32, ch_out: u32) -> Result<Buses, Error> {
+        let (mut i, mut aux, mut o, mut e) = (0, 0, 0, 0);
+        // SAFETY: `raw` is live; all four out-parameters are live locals.
+        check(unsafe {
+            summoner_vst3_plugin_buses_aux(
+                self.raw.ptr.as_ptr(),
+                ch_in as i32,
+                aux_in_ch as i32,
+                out_ch_cast(ch_out),
+                &mut i,
+                &mut aux,
+                &mut o,
+                &mut e,
+            )
+        })?;
+        Ok(Buses {
+            inputs: i.max(0) as u32,
+            aux_inputs: aux.max(0) as u32,
+            outputs: o.max(0) as u32,
+            events: e != 0,
+        })
+    }
+
+    /// Whether this processor negotiates 64-bit float (`kSample64`) fallback because it refuses `kSample32`.
+    pub fn uses_sample64(&self) -> bool {
+        // SAFETY: `raw` is live.
+        unsafe { summoner_vst3_plugin_sample_size(self.raw.ptr.as_ptr()) == 1 }
     }
 
     /// setupProcessing, setActive, setProcessing: the one [`Processor`]. Refused while a processor is alive.
@@ -603,16 +735,39 @@ impl Instance {
         rate: f64,
         max_frames: u32,
         max_points: u32,
-        max_notes: u32,
+        max_events: u32,
+        offline: bool,
+    ) -> Result<Processor, Error> {
+        self.prepare_for_buses(rate, max_frames, max_points, max_events, 64, offline)
+    }
+
+    /// [`Instance::prepare`] sizing any 64-bit fallback scratch buffers to `total_channels` (`inputs + aux + outputs`).
+    pub fn prepare_for_buses(
+        &mut self,
+        rate: f64,
+        max_frames: u32,
+        max_points: u32,
+        max_events: u32,
+        total_channels: u32,
         offline: bool,
     ) -> Result<Processor, Error> {
         if self.processor_alive() {
             return Err(Error::Failed("a processor is still alive".into()));
         }
-        // The process call's state in wired memory the shim lays out (a refused wire leaves it usable, counted by
-        // the region's own accounting).
+        let f64_channels = if self.uses_sample64() {
+            total_channels.max(1) as i32
+        } else {
+            0
+        };
         // SAFETY: a pure size computation in the shim; plain values.
-        let bytes = unsafe { summoner_vst3_rt_bytes(max_points as i32, max_notes as i32) };
+        let bytes = unsafe {
+            summoner_vst3_rt_bytes(
+                max_points as i32,
+                max_events as i32,
+                max_frames as i32,
+                f64_channels,
+            )
+        };
         let mut region = runecraft_rt::os::LockedRegion::map(bytes.max(1))
             .map_err(|e| Error::Failed(format!("the shim's realtime memory: {e}")))?;
         let _ = region.lock();
@@ -628,7 +783,7 @@ impl Instance {
                 rate,
                 max_frames as i32,
                 max_points as i32,
-                max_notes as i32,
+                max_events as i32,
                 offline as i32,
                 mem.as_mut_ptr(),
                 mem.len(),
@@ -916,6 +1071,8 @@ impl Processor {
         let raw = RawBlock {
             inputs: b.inputs.as_ptr(),
             num_inputs: b.inputs.len() as i32,
+            aux_inputs: b.aux_inputs.as_ptr(),
+            num_aux_inputs: b.aux_inputs.len() as i32,
             outputs: b.outputs.as_ptr(),
             num_outputs: b.outputs.len() as i32,
             frames: b.frames as i32,
@@ -923,6 +1080,10 @@ impl Processor {
             num_points: b.points.len() as i32,
             notes: b.notes.as_ptr(),
             num_notes: b.notes.len() as i32,
+            exprs: b.exprs.as_ptr(),
+            num_exprs: b.exprs.len() as i32,
+            sysex: b.sysex.as_ptr(),
+            num_sysex: b.sysex.len() as i32,
             transport: b.transport,
         };
         // SAFETY: the plugin is live and prepared (this handle exists); `&mut self` makes this the only process call;
@@ -930,6 +1091,11 @@ impl Processor {
         // pointers' extent is the caller's guarantee above.
         check(unsafe { summoner_vst3_plugin_process(self.raw.ptr.as_ptr(), &raw) })
     }
+}
+
+#[inline]
+fn out_ch_cast(ch_out: u32) -> i32 {
+    ch_out as i32
 }
 
 /// The shim library's path, for the symbol test (and nothing else): MSVC names a static library `<name>.lib`, other

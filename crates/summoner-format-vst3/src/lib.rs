@@ -34,13 +34,18 @@ mod restart_watch;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use summoner_proc::{Block, Chunks, Dsp, Notice, ParamMeta, Plugin, SetOutcome, StateKind};
+use summoner_proc::{
+    Block, BlockExt, Chunks, Dsp, NoteExpressionKind, Notice, ParamMeta, Plugin, SetOutcome,
+    StateKind,
+};
 use summoner_proto::layout::{
-    BF_BAR_START_VALID, BF_LOOP_POINTS_VALID, BF_LOOPING, BF_PLAYING, BF_RECORDING,
+    BF_BAR_START_VALID, BF_LOOP_POINTS_VALID, BF_LOOPING, BF_PLAYING, BF_RECORDING, MAX_CHANNELS,
+    MAX_NOTE_EXPRESSIONS, MAX_SYSEX,
 };
 use summoner_sys::bundle::{self, Bundle, Format};
 use summoner_sys::vst3::{
-    self as sys, Buses, Instance, Module, Note, ParamInfo, Point, Processor, RestartFlag,
+    self as sys, Buses, Instance, Module, Note, NoteExpr, ParamInfo, Point, Processor, RestartFlag,
+    SysEx,
 };
 
 /// The widest main bus hosted: a `SpeakerArrangement` is a 64-bit mask, so no VST3 bus is wider. Each bus
@@ -262,10 +267,26 @@ fn read_mapping(inst: &Instance, cc: &[AtomicU32]) {
 /// Loads a slot for a chain of `ch_in` / `ch_out` channels: the module by its absolute path, the Audio Module class
 /// with the slot's class id, the instance with its main buses arranged.
 pub fn load(d: &desc::Description, ch_in: u32, ch_out: u32) -> Result<Vst3Plugin, crate::Error> {
-    load_why(d, ch_in, ch_out).map_err(crate::Error::from)
+    load_with_aux(d, ch_in, 0, ch_out)
 }
 
-fn load_why(d: &desc::Description, ch_in: u32, ch_out: u32) -> Result<Vst3Plugin, String> {
+/// Loads a slot for a chain of `ch_in` main inputs, `aux_in_ch` optional auxiliary (sidechain) inputs, and `ch_out`
+/// outputs.
+pub fn load_with_aux(
+    d: &desc::Description,
+    ch_in: u32,
+    aux_in_ch: u32,
+    ch_out: u32,
+) -> Result<Vst3Plugin, crate::Error> {
+    load_why(d, ch_in, aux_in_ch, ch_out).map_err(crate::Error::from)
+}
+
+fn load_why(
+    d: &desc::Description,
+    ch_in: u32,
+    aux_in_ch: u32,
+    ch_out: u32,
+) -> Result<Vst3Plugin, String> {
     let path = Path::new(&d.file);
     if !path.is_absolute() {
         return Err(format!("not an absolute path: {}", d.file));
@@ -283,16 +304,23 @@ fn load_why(d: &desc::Description, ch_in: u32, ch_out: u32) -> Result<Vst3Plugin
     let mut inst =
         Module::create(&m, &classes[i].cid).map_err(|e| format!("{}: {e:?}", classes[i].name))?;
     let buses = inst
-        .buses(ch_in.min(2), ch_out.min(2))
+        .buses_with_aux(
+            ch_in.min(MAX_CHANNELS),
+            aux_in_ch.min(MAX_CHANNELS),
+            ch_out.min(MAX_CHANNELS),
+        )
         .map_err(|e| format!("bus arrangement: {e:?}"))?;
-    // A plugin that refuses the stereo arrangement keeps its own (`getBusArrangement`), possibly wider than the chain's
+    // A plugin that refuses the requested arrangement keeps its own (`getBusArrangement`), possibly wider than the chain's
     // block. Hosted in its default layout, every channel a real buffer (the scratch is `max(in, out, 2)` wide), up to
     // MAX_BUS; anything wider (no conforming shim reports it) is a clean load error, never a block with a channel the
     // plugin cannot write.
-    if buses.inputs as usize > MAX_BUS || buses.outputs as usize > MAX_BUS {
+    if buses.inputs as usize > MAX_BUS
+        || buses.aux_inputs as usize > MAX_BUS
+        || buses.outputs as usize > MAX_BUS
+    {
         return Err(format!(
-            "main bus of {} in / {} out channels: wider than the {MAX_BUS} hosted",
-            buses.inputs, buses.outputs
+            "bus of {} in / {} aux / {} out channels: wider than the {MAX_BUS} hosted",
+            buses.inputs, buses.aux_inputs, buses.outputs
         ));
     }
     // Some plugins render differently unless setupProcessing is called once at load.
@@ -786,17 +814,21 @@ impl Plugin for Vst3Plugin {
     }
 
     fn prepare_mode(&self, rate: f64, max_frames: usize, offline: bool) -> Box<dyn Dsp> {
+        let max_frames = summoner_proc::round_max_frames(max_frames);
         let i = &self.0;
-        let max_points = i.params.len() + MAX_NOTES;
+        let max_points = i.params.len() + MAX_NOTES + 256;
+        let max_events = MAX_NOTES + MAX_NOTE_EXPRESSIONS as usize + MAX_SYSEX as usize;
+        let total_channels = i.buses.inputs + i.buses.aux_inputs + i.buses.outputs;
         let mut inst = i.inst.lock().unwrap();
         let start = begin_cycle(i, &inst);
         // A failed prepare leaves no processor; that slot's blocks are then THREW (the host's report).
         let processor = inst
-            .prepare(
+            .prepare_for_buses(
                 rate,
                 max_frames as u32,
                 max_points as u32,
-                MAX_NOTES as u32,
+                max_events as u32,
+                total_channels,
                 offline,
             )
             .map_err(|e| eprintln!("[summoner-vst3] {}: prepare: {e:?}", i.name))
@@ -815,6 +847,11 @@ impl Plugin for Vst3Plugin {
                 i.buses.inputs as usize,
                 |_| summoner_proc::rt_line(max_frames),
             ),
+            aux_inputs: runecraft_rt::arena::ArenaSlice::from_fn(
+                summoner_proc::RT_OWNER,
+                i.buses.aux_inputs as usize,
+                |_| summoner_proc::rt_line(max_frames),
+            ),
             spare: runecraft_rt::arena::ArenaSlice::from_fn(
                 summoner_proc::RT_OWNER,
                 i.buses.outputs.saturating_sub(MIN_BLOCK) as usize,
@@ -822,6 +859,7 @@ impl Plugin for Vst3Plugin {
             ),
             points: summoner_proc::RtVec::new(max_points, Point::default()),
             notes: summoner_proc::RtVec::new(MAX_NOTES, Note::default()),
+            exprs: summoner_proc::RtVec::new(MAX_NOTE_EXPRESSIONS as usize, NoteExpr::default()),
             edits: summoner_proc::RtVec::new(MAX_EDITS, (0, 0.0)),
             accepted_points: summoner_proc::RtVec::new(i.params.len(), (0, 0)),
             host_marks: summoner_proc::RtVec::new(i.params.len(), (0, 0)),
@@ -837,11 +875,14 @@ struct Vst3Dsp {
     /// width (the outputs are written in place into the block's channels).
     /// The scratch is allocated in the wired arena at prepare, on the message thread.
     inputs: runecraft_rt::arena::ArenaSlice<runecraft_rt::arena::ArenaSlice<f32>>,
+    /// The auxiliary (sidechain) input bus's copy of the block, one line per auxiliary channel.
+    aux_inputs: runecraft_rt::arena::ArenaSlice<runecraft_rt::arena::ArenaSlice<f32>>,
     /// The output bus's channels past a 2-wide block (a main bus the plugin kept wider than stereo): written by the
     /// plugin and dropped (only the block's channels are copied back).
     spare: runecraft_rt::arena::ArenaSlice<runecraft_rt::arena::ArenaSlice<f32>>,
     points: summoner_proc::RtVec<Point>,
     notes: summoner_proc::RtVec<Note>,
+    exprs: summoner_proc::RtVec<NoteExpr>,
     /// This block's controller edits, the last value per id (fixed capacity: never grows).
     edits: summoner_proc::RtVec<(u32, f64)>,
     /// Parameter index and accepted sequence, for points actually enqueued this block.
@@ -884,7 +925,11 @@ impl Dsp for Vst3Dsp {
     /// way when the plugin takes the stereo request, else its own arrangement (possibly wider than the block;
     /// every channel of it is a real buffer in [`Dsp::process`]).
     fn io(&self) -> summoner_proc::Io {
-        summoner_proc::Io::new(self.inner.buses.inputs, self.inner.buses.outputs)
+        summoner_proc::Io::with_aux(
+            self.inner.buses.inputs,
+            self.inner.buses.outputs,
+            self.inner.buses.aux_inputs,
+        )
     }
 
     /// The spec's cycle on the message thread, then the latency read again.
@@ -909,8 +954,15 @@ impl Dsp for Vst3Dsp {
     fn reset(&mut self) {}
 
     fn process(&mut self, b: &mut Block<'_>) -> bool {
+        self.process_extended(b, &BlockExt::EMPTY)
+    }
+
+    fn process_extended(&mut self, b: &mut Block<'_>, ext: &BlockExt<'_>) -> bool {
         self.points.clear();
         self.notes.clear();
+        self.exprs.clear();
+        let frames = b.frames;
+        let max_off = (frames.saturating_sub(1)) as i32;
         let inner = self.inner.clone();
         let delivery = inner.receipts.block();
         self.accepted_points.clear();
@@ -939,8 +991,99 @@ impl Dsp for Vst3Dsp {
                 }
             }
         }
+        // Sample-accurate intra-block parameter changes from `ext.params`.
+        for pc in ext.params {
+            let i = pc.index as usize;
+            match (inner.params.get(i), inner.pending.get(i)) {
+                (
+                    Some(Param {
+                        valid: true,
+                        info: Some(info),
+                    }),
+                    Some(pend),
+                ) => {
+                    let clamped_val = f64::from(pc.value.clamp(0.0, 1.0));
+                    let offset = (pc.offset.min(i32::MAX as u32) as i32).clamp(0, max_off);
+                    self.push_point(Point {
+                        id: info.id,
+                        offset,
+                        value: clamped_val,
+                    });
+                    pend.value.store(clamped_val.to_bits(), Ordering::Relaxed);
+                    pend.ctl_dirty.store(true, Ordering::Release);
+                }
+                _ => {
+                    inner.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
         for m in b.midi {
             self.midi(m.offset as i32, m.byte(0), m.byte(1), m.byte(2));
+        }
+        // MPE / per-note expression events -> VST3 `NoteExpressionValueEvent`.
+        for expr in ext.note_expressions {
+            let (type_id, norm_val) = match expr.kind {
+                NoteExpressionKind::Volume => {
+                    (sys::NOTE_EXPR_VOLUME, (expr.value / 4.0).clamp(0.0, 1.0))
+                }
+                NoteExpressionKind::Pan => (sys::NOTE_EXPR_PAN, expr.value.clamp(0.0, 1.0)),
+                NoteExpressionKind::Tuning => (
+                    sys::NOTE_EXPR_TUNING,
+                    (expr.value / 240.0 + 0.5).clamp(0.0, 1.0),
+                ),
+                NoteExpressionKind::Vibrato => (sys::NOTE_EXPR_VIBRATO, expr.value.clamp(0.0, 1.0)),
+                NoteExpressionKind::Expression => {
+                    (sys::NOTE_EXPR_EXPRESSION, expr.value.clamp(0.0, 1.0))
+                }
+                NoteExpressionKind::Brightness => {
+                    (sys::NOTE_EXPR_BRIGHTNESS, expr.value.clamp(0.0, 1.0))
+                }
+                NoteExpressionKind::Pressure => {
+                    (sys::NOTE_EXPR_PRESSURE, expr.value.clamp(0.0, 1.0))
+                }
+            };
+            let note_id = if expr.note_id >= 0 {
+                expr.note_id
+            } else {
+                (i32::from(expr.channel & 0x0f) << 8) | i32::from(expr.key & 0x7f)
+            };
+            let offset = (expr.offset.min(i32::MAX as u32) as i32).clamp(0, max_off);
+            let _ = self.exprs.push(NoteExpr {
+                offset,
+                type_id,
+                note_id,
+                value: norm_val,
+            });
+        }
+        // Stable in-place sort of expressions by offset.
+        for i in 1..self.exprs.len() {
+            let mut j = i;
+            while j > 0 && self.exprs[j - 1].offset > self.exprs[j].offset {
+                self.exprs.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        // Bounded SysEx events (stack-allocated pointer descriptors into `ext.sysex`).
+        let mut sysex_buf = [SysEx::default(); MAX_SYSEX as usize];
+        let mut n_sysex = 0usize;
+        for sx in ext.sysex.iter().take(MAX_SYSEX as usize) {
+            let payload = sx.payload();
+            if payload.is_empty() {
+                continue;
+            }
+            sysex_buf[n_sysex] = SysEx {
+                offset: (sx.offset.min(i32::MAX as u32) as i32).clamp(0, max_off),
+                size: payload.len() as u32,
+                bytes: payload.as_ptr(),
+            };
+            n_sysex += 1;
+        }
+        for i in 1..n_sysex {
+            let mut j = i;
+            while j > 0 && sysex_buf[j - 1].offset > sysex_buf[j].offset {
+                sysex_buf.swap(j - 1, j);
+                j -= 1;
+            }
         }
         // The controller's edits since the last block (GUI -> audio by value): the last value per id at offset 0; an
         // id that is no parameter is dropped.
@@ -980,15 +1123,17 @@ impl Dsp for Vst3Dsp {
                 value,
             });
         }
-        // The shim takes the points sorted by id, stably (each id's points stay in offset order): insertion, in place.
+        // The shim takes the points sorted by (id, offset), stably: insertion, in place.
         for i in 1..self.points.len() {
             let mut j = i;
-            while j > 0 && self.points[j - 1].id > self.points[j].id {
+            while j > 0
+                && (self.points[j - 1].id, self.points[j - 1].offset)
+                    > (self.points[j].id, self.points[j].offset)
+            {
                 self.points.swap(j - 1, j);
                 j -= 1;
             }
         }
-        let frames = b.frames;
         // The plugin gets exactly its buses' channel counts, each a real buffer of `frames`. Inputs past the block's
         // width are zero (the scratch is cleared past the block's inputs); outputs past it go to the spare lines.
         let width = b.channels.len();
@@ -1010,8 +1155,19 @@ impl Dsp for Vst3Dsp {
                 None => dst[..frames].fill(0.0),
             }
         }
+        let n_aux = self.aux_inputs.len();
+        for (c, dst) in self.aux_inputs.iter_mut().enumerate() {
+            match ext.aux_inputs.get(c) {
+                Some(src) if src.len() >= frames => dst[..frames].copy_from_slice(&src[..frames]),
+                _ => dst[..frames].fill(0.0),
+            }
+        }
         let mut ins = [std::ptr::null::<f32>(); MAX_BUS];
         for (p, v) in ins.iter_mut().zip(self.inputs.iter()).take(n_in) {
+            *p = v.as_ptr();
+        }
+        let mut aux_ins = [std::ptr::null::<f32>(); MAX_BUS];
+        for (p, v) in aux_ins.iter_mut().zip(self.aux_inputs.iter()).take(n_aux) {
             *p = v.as_ptr();
         }
         let mut outs = [std::ptr::null_mut::<f32>(); MAX_BUS];
@@ -1053,10 +1209,13 @@ impl Dsp for Vst3Dsp {
         };
         let r = processor.process(&sys::Block {
             inputs: &ins[..n_in],
+            aux_inputs: &aux_ins[..n_aux],
             outputs: &outs[..n_out],
             frames,
             points: &self.points,
             notes: &self.notes,
+            exprs: &self.exprs,
+            sysex: &sysex_buf[..n_sysex],
             transport: &transport,
         });
         if let Some(delivery) = delivery {

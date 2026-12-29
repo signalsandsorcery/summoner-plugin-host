@@ -131,16 +131,25 @@ impl Default for RenderConfig {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct RenderBlock<'a> {
-    /// Frames, 1..=the region's `maxFrames`.
+    /// Frames (`>= 1`; blocks larger than the region's `maxFrames` are automatically sliced into sequential chunks).
     pub frames: usize,
-    /// The chain's input (an FX chain's summed inputs; ignored for an instrument, or for a region with no inputs).
-    /// Each at least `frames` long.
+    /// The chain's stereo input (an FX chain's summed inputs; ignored when `channels_in` is non-empty, or for an
+    /// instrument / region with no inputs). Each at least `frames` long.
     pub input: [&'a [f32]; 2],
-    /// `(offset in the block, bytes)`, in time order, at most the region's `maxMidi` (the caller splits a block that
-    /// would carry more: nothing is carried or dropped here).
+    /// Optional multichannel input slices (`1..=16` channels). When non-empty, takes precedence over `input`.
+    pub channels_in: &'a [&'a [f32]],
+    /// Optional auxiliary (sidechain) input slices (`0..=16` channels).
+    pub aux_input: &'a [&'a [f32]],
+    /// `(offset in the block, bytes)`, in time order, at most the region's `maxMidi` per chunk.
     pub midi: &'a [(u32, Event3)],
-    /// `(parameter id, value 0..1)` changes for this block, at most the region's `maxParams` (as `midi`).
+    /// `(parameter id, value 0..1)` changes at offset `0` for this block.
     pub params: &'a [(u32, f32)],
+    /// Sample-accurate intra-block parameter changes (`id`, `value`, `offset`).
+    pub param_changes: &'a [ParamChange],
+    /// Per-note MPE expression events for this block.
+    pub note_expressions: &'a [NoteExpression],
+    /// Bounded SysEx payloads for this block.
+    pub sysex: &'a [SysExEvent<'a>],
     /// The request line's transport ([`Transport::at`] of the render clock's position at the block's first frame).
     pub transport: Transport,
     /// `BF_RESET` on this block (all notes off and `reset()` before processing).
@@ -162,11 +171,54 @@ impl<'a> RenderBlock<'a> {
         RenderBlock {
             frames,
             input,
+            channels_in: &[],
+            aux_input: &[],
             midi,
             params,
+            param_changes: &[],
+            note_expressions: &[],
+            sysex: &[],
             transport,
             reset,
         }
+    }
+
+    /// Attaches multichannel main inputs (`1..=16` channels).
+    #[inline]
+    pub fn with_channels_in(mut self, channels_in: &'a [&'a [f32]]) -> RenderBlock<'a> {
+        self.channels_in = channels_in;
+        self
+    }
+
+    /// Attaches auxiliary (sidechain) input channels (`0..=16` channels).
+    #[inline]
+    pub fn with_aux_input(mut self, aux_input: &'a [&'a [f32]]) -> RenderBlock<'a> {
+        self.aux_input = aux_input;
+        self
+    }
+
+    /// Attaches sample-accurate intra-block parameter changes.
+    #[inline]
+    pub fn with_param_changes(mut self, param_changes: &'a [ParamChange]) -> RenderBlock<'a> {
+        self.param_changes = param_changes;
+        self
+    }
+
+    /// Attaches per-note MPE expression events.
+    #[inline]
+    pub fn with_note_expressions(
+        mut self,
+        note_expressions: &'a [NoteExpression],
+    ) -> RenderBlock<'a> {
+        self.note_expressions = note_expressions;
+        self
+    }
+
+    /// Attaches bounded SysEx events.
+    #[inline]
+    pub fn with_sysex(mut self, sysex: &'a [SysExEvent<'a>]) -> RenderBlock<'a> {
+        self.sysex = sysex;
+        self
     }
 }
 
@@ -505,9 +557,314 @@ impl Fault {
     }
 }
 
-/// The exchange of one block (the module docs), the one implementation [`RenderWorker`] and [`RenderJob`] share. No
-/// allocation, no lock; it waits on `ack` (the render thread's wait). `next_seq` advances only when the block is
-/// published.
+/// The exchange of one block (or sequential chunks when `b.frames > geo.max_frames`), shared by [`RenderWorker`]
+/// and [`RenderJob`]. No allocation, no lock; it waits on `ack` (the render thread's wait). `next_seq` advances only
+/// when a chunk is published.
+fn exchange_channels(
+    r: &Region,
+    cfg: &RenderConfig,
+    next_seq: &mut u64,
+    b: &RenderBlock<'_>,
+    out: &mut [&mut [f32]],
+    stereo_call: bool,
+    cancel: &AtomicBool,
+) -> Result<BlockOutcome, Fault> {
+    let flags = r.flags();
+    if flags != RENDER_FLAGS {
+        return Err(Fault::NotARenderSet { flags });
+    }
+    let geo = *r.geometry();
+    if stereo_call && b.channels_in.is_empty() && geo.ch_in > 2 {
+        return Err(Fault::Inputs { ch_in: geo.ch_in });
+    }
+    if geo.ch_in > MAX_CHANNELS {
+        return Err(Fault::Inputs { ch_in: geo.ch_in });
+    }
+    let total = b.frames;
+    if total == 0 {
+        return Err(Fault::Frames {
+            frames: 0,
+            max: geo.max_frames,
+        });
+    }
+    if out.is_empty() || out.iter().any(|o| o.len() < total) {
+        return Err(Fault::ShortBuffer);
+    }
+    if !b.channels_in.is_empty() {
+        if b.channels_in.iter().any(|i| i.len() < total) {
+            return Err(Fault::ShortBuffer);
+        }
+    } else if b.input.iter().any(|i| i.len() < total) {
+        return Err(Fault::ShortBuffer);
+    }
+    if b.aux_input.iter().any(|i| i.len() < total) {
+        return Err(Fault::ShortBuffer);
+    }
+
+    let max_chunk = geo.max_frames.max(1) as usize;
+    let rate = r.sample_rate().max(1.0);
+    let mut chunk_start = 0usize;
+    let mut last_seq = *next_seq;
+    let mut agg_status = 0u32;
+    let mut agg_non_finite = 0u32;
+    let mut agg_slices = 0u32;
+
+    while chunk_start < total {
+        let n = (total - chunk_start).min(max_chunk);
+        let chunk_end = chunk_start + n;
+
+        // Count events belonging to this chunk before publishing.
+        let clamp_total = |off: u32| (off as usize).min(total - 1);
+        let midi_in_chunk = b
+            .midi
+            .iter()
+            .filter(|&&(off, _)| {
+                let o = clamp_total(off);
+                o >= chunk_start && o < chunk_end
+            })
+            .count();
+        if midi_in_chunk > geo.max_midi as usize {
+            return Err(Fault::Midi {
+                count: midi_in_chunk.min(u32::MAX as usize) as u32,
+                max: geo.max_midi,
+            });
+        }
+        let base_params = if chunk_start == 0 { b.params.len() } else { 0 };
+        let intra_params = b
+            .param_changes
+            .iter()
+            .filter(|pc| {
+                let o = clamp_total(pc.offset);
+                o >= chunk_start && o < chunk_end
+            })
+            .count();
+        let total_params = base_params + intra_params;
+        if total_params > geo.max_params as usize {
+            return Err(Fault::Params {
+                count: total_params.min(u32::MAX as usize) as u32,
+                max: geo.max_params,
+            });
+        }
+
+        let seq = *next_seq;
+        if cancel.load(Ordering::Acquire) {
+            return Err(Fault::Cancelled { seq });
+        }
+        let slot = r.slot(seq);
+
+        if !b.channels_in.is_empty() {
+            let n_in = (geo.ch_in as usize).min(b.channels_in.len());
+            for c in 0..n_in {
+                let dst = slot.input(c);
+                for (d, s) in dst[..n]
+                    .iter()
+                    .zip(&b.channels_in[c][chunk_start..chunk_end])
+                {
+                    d.store(s.to_bits(), Ordering::Relaxed);
+                }
+            }
+            for c in n_in..(geo.ch_in as usize) {
+                for d in &slot.input(c)[..n] {
+                    d.store(0.0f32.to_bits(), Ordering::Relaxed);
+                }
+            }
+        } else {
+            let n_in = (geo.ch_in as usize).min(2);
+            for c in 0..n_in {
+                let dst = slot.input(c);
+                for (d, s) in dst[..n].iter().zip(&b.input[c][chunk_start..chunk_end]) {
+                    d.store(s.to_bits(), Ordering::Relaxed);
+                }
+            }
+            for c in n_in..(geo.ch_in as usize) {
+                for d in &slot.input(c)[..n] {
+                    d.store(0.0f32.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
+
+        if geo.aux_in_channels > 0 {
+            let n_aux = (geo.aux_in_channels as usize).min(b.aux_input.len());
+            for c in 0..n_aux {
+                let dst = slot.aux_input(c);
+                for (d, s) in dst[..n].iter().zip(&b.aux_input[c][chunk_start..chunk_end]) {
+                    d.store(s.to_bits(), Ordering::Relaxed);
+                }
+            }
+            for c in n_aux..(geo.aux_in_channels as usize) {
+                for d in &slot.aux_input(c)[..n] {
+                    d.store(0.0f32.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
+
+        let mut mi = 0usize;
+        for &(off, e) in b.midi {
+            let o = clamp_total(off);
+            if o < chunk_start || o >= chunk_end {
+                continue;
+            }
+            let local_off = ((o - chunk_start) as u32).min(n as u32 - 1);
+            let rec = slot.midi(mi);
+            rec[0].store(local_off, Ordering::Relaxed);
+            rec[1].store(3, Ordering::Relaxed);
+            rec[2].store(u32::from_le_bytes([e[0], e[1], e[2], 0]), Ordering::Relaxed);
+            rec[3].store(0, Ordering::Relaxed);
+            rec[4].store(0, Ordering::Relaxed);
+            rec[5].store(0, Ordering::Relaxed);
+            mi += 1;
+        }
+
+        let mut pi = 0usize;
+        if chunk_start == 0 {
+            for &(id, v) in b.params {
+                slot.write_param(pi, ParamChange::new(id, v.clamp(0.0, 1.0)));
+                pi += 1;
+            }
+        }
+        for pc in b.param_changes {
+            let o = clamp_total(pc.offset);
+            if o < chunk_start || o >= chunk_end {
+                continue;
+            }
+            let local_off = ((o - chunk_start) as u32).min(n as u32 - 1);
+            slot.write_param(
+                pi,
+                ParamChange::at(pc.id, pc.value.clamp(0.0, 1.0), local_off),
+            );
+            pi += 1;
+        }
+
+        let mut nei = 0usize;
+        for expr in b.note_expressions {
+            let o = clamp_total(expr.offset);
+            if o < chunk_start || o >= chunk_end || nei >= MAX_NOTE_EXPRESSIONS as usize {
+                continue;
+            }
+            let mut local = *expr;
+            local.offset = ((o - chunk_start) as u32).min(n as u32 - 1);
+            slot.write_note_expr(nei, local);
+            nei += 1;
+        }
+
+        let mut sxi = 0usize;
+        for sx in b.sysex {
+            let o = clamp_total(sx.offset);
+            if o < chunk_start || o >= chunk_end || sxi >= MAX_SYSEX as usize {
+                continue;
+            }
+            let local_off = ((o - chunk_start) as u32).min(n as u32 - 1);
+            slot.write_sysex(sxi, local_off, sx.data);
+            sxi += 1;
+        }
+
+        // Advance transport across sequential chunks.
+        let mut t = b.transport;
+        if chunk_start > 0 {
+            let dt = chunk_start as f64 / rate;
+            t.time_samples = t.time_samples.wrapping_add(chunk_start as u64);
+            t.time_seconds += dt;
+            if t.flags & BF_PLAYING != 0 && t.bpm > 0.0 {
+                t.ppq += dt * (t.bpm / 60.0);
+            }
+        }
+        let mut bflags = t.flags;
+        if b.reset && chunk_start == 0 {
+            bflags |= BF_RESET;
+        }
+        slot.u32(S_FRAMES).store(n as u32, Ordering::Relaxed);
+        slot.u32(S_BLOCK_FLAGS).store(bflags, Ordering::Relaxed);
+        slot.u32(S_MIDI_COUNT).store(mi as u32, Ordering::Relaxed);
+        slot.u32(S_PARAM_COUNT).store(pi as u32, Ordering::Relaxed);
+        slot.u32(S_NOTE_EXPR_COUNT)
+            .store(nei as u32, Ordering::Relaxed);
+        slot.u32(S_SYSEX_COUNT).store(sxi as u32, Ordering::Relaxed);
+        slot.u32(S_TIME_SIG).store(t.time_sig, Ordering::Relaxed);
+        slot.u64(S_PPQ).store(t.ppq.to_bits(), Ordering::Relaxed);
+        slot.u64(S_BPM).store(t.bpm.to_bits(), Ordering::Relaxed);
+        slot.u64(S_TIME_SECONDS)
+            .store(t.time_seconds.to_bits(), Ordering::Relaxed);
+        slot.u64(S_TIME_SAMPLES)
+            .store(t.time_samples, Ordering::Relaxed);
+        slot.u64(S_LOOP_START_PPQ)
+            .store(t.loop_start_ppq.to_bits(), Ordering::Relaxed);
+        slot.u64(S_LOOP_END_PPQ)
+            .store(t.loop_end_ppq.to_bits(), Ordering::Relaxed);
+        slot.u64(S_BAR_START_PPQ)
+            .store(t.bar_start_ppq.to_bits(), Ordering::Relaxed);
+        slot.u64(S_OUTPUT_HOST_TIME)
+            .store(t.output_host_time, Ordering::Relaxed);
+        slot.u64(S_BLOCK_SEQ).store(seq, Ordering::Relaxed);
+        let _ = r.seq_waker().ring(seq);
+        *next_seq = seq + 1;
+        let started = Instant::now();
+        let mut slices_timed_out = 0u32;
+        loop {
+            let ack = r.ack().load(Ordering::Acquire);
+            if ack >= seq && slot.u64(R_ECHO).load(Ordering::Relaxed) == seq {
+                break;
+            }
+            if cancel.load(Ordering::Acquire) {
+                return Err(Fault::Cancelled { seq });
+            }
+            let left = cfg.block_budget.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(Fault::TimedOut { seq });
+            }
+            let w = cfg.slice.min(left);
+            match r.ack_waker().wait(ack, Some(Instant::now() + w)) {
+                Waited::Woken => {}
+                Waited::TimedOut => slices_timed_out += 1,
+                Waited::Failed(e) => {
+                    return Err(Fault::WaitFailed {
+                        seq,
+                        errno: e.errno(),
+                    });
+                }
+                _ => return Err(Fault::WaitFailed { seq, errno: 0 }),
+            }
+        }
+        let status = slot.u32(R_STATUS).load(Ordering::Relaxed);
+        if !cfg!(mutant_render_status_ignored) {
+            if status & ST_THREW != 0 {
+                return Err(Fault::Threw { seq, status });
+            }
+            if status & ST_SKIPPED != 0 || status & ST_PROCESSED == 0 {
+                return Err(Fault::Skipped { seq, status });
+            }
+        }
+        let chans = (geo.ch_out as usize).max(1);
+        for (c, o) in out.iter_mut().enumerate() {
+            let src_ch = if chans == 1 { 0 } else { c };
+            if src_ch < chans {
+                let src = slot.output(src_ch);
+                for (d, s) in o[chunk_start..chunk_end].iter_mut().zip(&src[..n]) {
+                    let v = f32::from_bits(s.load(Ordering::Relaxed));
+                    if v.is_finite() {
+                        *d = v;
+                    } else {
+                        *d = 0.0;
+                        agg_non_finite += 1;
+                    }
+                }
+            } else {
+                o[chunk_start..chunk_end].fill(0.0);
+            }
+        }
+        last_seq = seq;
+        agg_status |= slot.u32(R_STATUS).load(Ordering::Relaxed);
+        agg_slices += slices_timed_out;
+        chunk_start = chunk_end;
+    }
+
+    Ok(BlockOutcome {
+        seq: last_seq,
+        status: agg_status,
+        non_finite: agg_non_finite,
+        slices_timed_out: agg_slices,
+    })
+}
+
 fn exchange(
     r: &Region,
     cfg: &RenderConfig,
@@ -516,157 +873,9 @@ fn exchange(
     out: [&mut [f32]; 2],
     cancel: &AtomicBool,
 ) -> Result<BlockOutcome, Fault> {
-    let flags = r.flags();
-    if flags != RENDER_FLAGS {
-        return Err(Fault::NotARenderSet { flags });
-    }
-    let geo = *r.geometry();
-    if geo.ch_in > 2 {
-        return Err(Fault::Inputs { ch_in: geo.ch_in });
-    }
-    let n = b.frames;
-    if n == 0 || n > geo.max_frames as usize {
-        return Err(Fault::Frames {
-            frames: n.min(u32::MAX as usize) as u32,
-            max: geo.max_frames,
-        });
-    }
-    if b.midi.len() > geo.max_midi as usize {
-        return Err(Fault::Midi {
-            count: b.midi.len().min(u32::MAX as usize) as u32,
-            max: geo.max_midi,
-        });
-    }
-    if b.params.len() > geo.max_params as usize {
-        return Err(Fault::Params {
-            count: b.params.len().min(u32::MAX as usize) as u32,
-            max: geo.max_params,
-        });
-    }
     let [ol, or] = out;
-    if ol.len() < n || or.len() < n || b.input.iter().any(|i| i.len() < n) {
-        return Err(Fault::ShortBuffer);
-    }
-    let seq = *next_seq;
-    if cancel.load(Ordering::Acquire) {
-        return Err(Fault::Cancelled { seq });
-    }
-    let slot = r.slot(seq);
-    for c in 0..(geo.ch_in as usize).min(2) {
-        let dst = slot.input(c);
-        for (d, s) in dst[..n].iter().zip(&b.input[c][..n]) {
-            d.store(s.to_bits(), Ordering::Relaxed);
-        }
-    }
-    for (i, &(off, e)) in b.midi.iter().enumerate() {
-        let rec = slot.midi(i);
-        rec[0].store(off.min(n as u32 - 1), Ordering::Relaxed);
-        rec[1].store(3, Ordering::Relaxed);
-        rec[2].store(u32::from_le_bytes([e[0], e[1], e[2], 0]), Ordering::Relaxed);
-        rec[3].store(0, Ordering::Relaxed);
-        rec[4].store(0, Ordering::Relaxed);
-        rec[5].store(0, Ordering::Relaxed);
-    }
-    for (i, &(id, v)) in b.params.iter().enumerate() {
-        let rec = slot.param(i);
-        rec[0].store(id, Ordering::Relaxed);
-        rec[1].store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
-    }
-    // The request line, as `rt::ChainState::publish` writes it (the same fields, the same order); the edge is the
-    // Release store of seq below.
-    let t = &b.transport;
-    let mut bflags = t.flags;
-    if b.reset {
-        bflags |= BF_RESET;
-    }
-    slot.u32(S_FRAMES).store(n as u32, Ordering::Relaxed);
-    slot.u32(S_BLOCK_FLAGS).store(bflags, Ordering::Relaxed);
-    slot.u32(S_MIDI_COUNT)
-        .store(b.midi.len() as u32, Ordering::Relaxed);
-    slot.u32(S_PARAM_COUNT)
-        .store(b.params.len() as u32, Ordering::Relaxed);
-    slot.u32(S_TIME_SIG).store(t.time_sig, Ordering::Relaxed);
-    slot.u64(S_PPQ).store(t.ppq.to_bits(), Ordering::Relaxed);
-    slot.u64(S_BPM).store(t.bpm.to_bits(), Ordering::Relaxed);
-    slot.u64(S_TIME_SECONDS)
-        .store(t.time_seconds.to_bits(), Ordering::Relaxed);
-    slot.u64(S_TIME_SAMPLES)
-        .store(t.time_samples, Ordering::Relaxed);
-    slot.u64(S_LOOP_START_PPQ)
-        .store(t.loop_start_ppq.to_bits(), Ordering::Relaxed);
-    slot.u64(S_LOOP_END_PPQ)
-        .store(t.loop_end_ppq.to_bits(), Ordering::Relaxed);
-    slot.u64(S_BAR_START_PPQ)
-        .store(t.bar_start_ppq.to_bits(), Ordering::Relaxed);
-    slot.u64(S_OUTPUT_HOST_TIME)
-        .store(t.output_host_time, Ordering::Relaxed);
-    slot.u64(S_BLOCK_SEQ).store(seq, Ordering::Relaxed);
-    // The child's render thread waits on seq. An error other than ENOENT is not fatal: the wait below still
-    // bounds the block, and the supervisor's ping wakes seq again.
-    let _ = r.seq_waker().ring(seq);
-    *next_seq = seq + 1;
-    let started = Instant::now();
-    let mut slices_timed_out = 0u32;
-    loop {
-        let ack = r.ack().load(Ordering::Acquire);
-        if ack >= seq && slot.u64(R_ECHO).load(Ordering::Relaxed) == seq {
-            break;
-        }
-        if cancel.load(Ordering::Acquire) {
-            return Err(Fault::Cancelled { seq });
-        }
-        let left = cfg.block_budget.saturating_sub(started.elapsed());
-        if left.is_zero() {
-            return Err(Fault::TimedOut { seq });
-        }
-        let w = cfg.slice.min(left);
-        match r.ack_waker().wait(ack, Some(Instant::now() + w)) {
-            Waited::Woken => {}
-            Waited::TimedOut => slices_timed_out += 1,
-            // A wait the OS refuses would return at once every time (a spin to the budget): the block fails now,
-            // and the exchange is spent, as for a timeout (the block is still in flight).
-            Waited::Failed(e) => {
-                return Err(Fault::WaitFailed {
-                    seq,
-                    errno: e.errno(),
-                });
-            }
-            // A wait outcome this worker does not know: treated as a failure, never as a wake.
-            _ => return Err(Fault::WaitFailed { seq, errno: 0 }),
-        }
-    }
-    // A block the child acked without processing it, or in which a plugin threw, is silence: it fails
-    // the render (never Ok with a silent hole). `--cfg mutant_render_status_ignored` (never in a normal build)
-    // accepts it again; the host application's render-status tests fail.
-    let status = slot.u32(R_STATUS).load(Ordering::Relaxed);
-    if !cfg!(mutant_render_status_ignored) {
-        if status & ST_THREW != 0 {
-            return Err(Fault::Threw { seq, status });
-        }
-        if status & ST_SKIPPED != 0 || status & ST_PROCESSED == 0 {
-            return Err(Fault::Skipped { seq, status });
-        }
-    }
-    let mut non_finite = 0u32;
-    let chans = (geo.ch_out as usize).clamp(1, 2);
-    for (c, o) in [ol, or].into_iter().enumerate() {
-        let src = slot.output(c.min(chans - 1));
-        for (d, s) in o[..n].iter_mut().zip(&src[..n]) {
-            let v = f32::from_bits(s.load(Ordering::Relaxed));
-            if v.is_finite() {
-                *d = v;
-            } else {
-                *d = 0.0;
-                non_finite += 1;
-            }
-        }
-    }
-    Ok(BlockOutcome {
-        seq,
-        status: slot.u32(R_STATUS).load(Ordering::Relaxed),
-        non_finite,
-        slices_timed_out,
-    })
+    let mut chans = [ol, or];
+    exchange_channels(r, cfg, next_seq, b, &mut chans, true, cancel)
 }
 
 /// Whether a fault leaves a block in flight that the exchange no longer owns (the exchange is then spent).
@@ -735,6 +944,36 @@ impl RenderWorker {
             Ok(o) => Ok(o),
             Err(f) => {
                 // A cancel before the publish leaves nothing in flight, but a cancelled render does not go on.
+                if spends(f) {
+                    self.spent = true;
+                }
+                Err(f.worded(self.cfg.block_budget))
+            }
+        }
+    }
+
+    /// Multichannel (`1..=16` channels) variant of [`RenderWorker::block`]; blocks larger than the region's
+    /// `maxFrames` are sliced into sequential chunks.
+    pub fn block_channels(
+        &mut self,
+        b: &RenderBlock<'_>,
+        out: &mut [&mut [f32]],
+        cancel: &AtomicBool,
+    ) -> Result<BlockOutcome, RenderError> {
+        if self.spent {
+            return Err(RenderError::Spent);
+        }
+        match exchange_channels(
+            &self.link.region,
+            &self.cfg,
+            &mut self.next_seq,
+            b,
+            out,
+            false,
+            cancel,
+        ) {
+            Ok(o) => Ok(o),
+            Err(f) => {
                 if spends(f) {
                     self.spent = true;
                 }
@@ -831,16 +1070,50 @@ impl RenderJob {
         if self.fault.load(Ordering::Acquire) != 0 {
             return Err(Fault::Spent);
         }
+        let [ol, or] = out;
+        let mut chans = [ol, or];
+        self.block_channels_inner(link, b, &mut chans, true)
+    }
+
+    /// Multichannel (`1..=16` channels) variant of [`RenderJob::block`].
+    pub fn block_channels(
+        &self,
+        link: &ChainLink,
+        b: &RenderBlock<'_>,
+        out: &mut [&mut [f32]],
+    ) -> Result<BlockOutcome, Fault> {
+        self.block_channels_inner(link, b, out, false)
+    }
+
+    fn block_channels_inner(
+        &self,
+        link: &ChainLink,
+        b: &RenderBlock<'_>,
+        out: &mut [&mut [f32]],
+        stereo_call: bool,
+    ) -> Result<BlockOutcome, Fault> {
+        if self.fault.load(Ordering::Acquire) != 0 {
+            return Err(Fault::Spent);
+        }
         let mut next = self.next_seq.load(Ordering::Relaxed);
         if next == 0 {
-            // The job is the only writer of seq: its own read is exact.
             next = link.region.seq().load(Ordering::Relaxed) + 1;
         }
-        let r = exchange(&link.region, &self.cfg, &mut next, b, out, &self.cancel);
+        let prev = next;
+        let r = exchange_channels(
+            &link.region,
+            &self.cfg,
+            &mut next,
+            b,
+            out,
+            stereo_call,
+            &self.cancel,
+        );
         self.next_seq.store(next, Ordering::Relaxed);
         match r {
             Ok(o) => {
-                self.blocks.fetch_add(1, Ordering::Relaxed);
+                self.blocks
+                    .fetch_add((next - prev).max(1), Ordering::Relaxed);
                 self.slices_timed_out
                     .fetch_add(o.slices_timed_out as u64, Ordering::Relaxed);
                 self.non_finite
@@ -886,47 +1159,18 @@ pub fn render_visit(
         silence(l, r);
         return false;
     }
-    if len > RENDER_MAX_FRAMES as usize {
+    if len == 0 {
         job.fail(Fault::Frames {
-            frames: len as u32,
+            frames: 0,
             max: RENDER_MAX_FRAMES,
         });
-        silence(l, r);
+        return false;
+    }
+    if cfg!(mutant_render_visit_skipped) {
         return false;
     }
     let geo = *link.region.geometry();
-    let mut inl = [0.0f32; RENDER_MAX_FRAMES as usize];
-    let mut inr = [0.0f32; RENDER_MAX_FRAMES as usize];
-    inl[..len].copy_from_slice(&l[..len]);
-    inr[..len].copy_from_slice(&r[..len]);
-    let mut midi = [(0u32, [0u8; 3]); MAX_MIDI as usize];
-    let mut nm = 0usize;
-    let mut over = 0usize;
-    if v.playing {
-        crate::rt::for_each_event_ranged(
-            events,
-            v.loop_start,
-            v.loop_frames,
-            v.pos,
-            len,
-            |at, e| {
-                if nm < geo.max_midi as usize {
-                    midi[nm] = (at as u32, e);
-                    nm += 1;
-                } else {
-                    over += 1;
-                }
-            },
-        );
-    }
-    if over > 0 {
-        job.fail(Fault::Midi {
-            count: (nm + over) as u32,
-            max: geo.max_midi,
-        });
-        silence(l, r);
-        return false;
-    }
+    let max_chunk = (geo.max_frames.max(1) as usize).min(RENDER_MAX_FRAMES as usize);
     let mut ps = [(0u32, 0.0f32); MAX_PARAMS as usize];
     let mut np = 0usize;
     for (i, &id) in link.param_ids.iter().enumerate() {
@@ -939,34 +1183,76 @@ pub fn render_visit(
             np += 1;
         }
     }
-    let t = crate::rt::Transport::at_ranged(
-        v.block_pos,
-        v.loop_start,
-        v.loop_frames,
-        v.sample_rate,
-        v.tempo,
-        v.playing,
-    );
-    let b = RenderBlock {
-        frames: len,
-        input: [&inl[..len], &inr[..len]],
-        midi: &midi[..nm],
-        params: &ps[..np],
-        transport: t,
-        reset: false,
-    };
-    // `--cfg mutant_render_visit_skipped` (never in a normal build): the op passes the input through without
-    // an exchange; the host application's render test fails (the chain's gain never applies, the child processes nothing).
-    if cfg!(mutant_render_visit_skipped) {
-        return false;
-    }
-    match job.block(link, &b, [&mut l[..len], &mut r[..len]]) {
-        Ok(_) => true,
-        Err(_) => {
-            silence(l, r);
-            false
+    let mut chunk_start = 0usize;
+    while chunk_start < len {
+        let chunk_len = (len - chunk_start).min(max_chunk);
+        let chunk_end = chunk_start + chunk_len;
+        let mut inl = [0.0f32; RENDER_MAX_FRAMES as usize];
+        let mut inr = [0.0f32; RENDER_MAX_FRAMES as usize];
+        inl[..chunk_len].copy_from_slice(&l[chunk_start..chunk_end]);
+        inr[..chunk_len].copy_from_slice(&r[chunk_start..chunk_end]);
+        let mut midi = [(0u32, [0u8; 3]); MAX_MIDI as usize];
+        let mut nm = 0usize;
+        let mut over = 0usize;
+        if v.playing {
+            crate::rt::for_each_event_ranged(
+                events,
+                v.loop_start,
+                v.loop_frames,
+                v.pos + chunk_start as u64,
+                chunk_len,
+                |at, e| {
+                    if nm < geo.max_midi as usize {
+                        midi[nm] = (at as u32, e);
+                        nm += 1;
+                    } else {
+                        over += 1;
+                    }
+                },
+            );
         }
+        if over > 0 {
+            job.fail(Fault::Midi {
+                count: (nm + over) as u32,
+                max: geo.max_midi,
+            });
+            silence(l, r);
+            return false;
+        }
+        let t = crate::rt::Transport::at_ranged(
+            v.block_pos + chunk_start as u64,
+            v.loop_start,
+            v.loop_frames,
+            v.sample_rate,
+            v.tempo,
+            v.playing,
+        );
+        let chunk_params: &[(u32, f32)] = if chunk_start == 0 { &ps[..np] } else { &[] };
+        let b = RenderBlock::new(
+            chunk_len,
+            [&inl[..chunk_len], &inr[..chunk_len]],
+            &midi[..nm],
+            chunk_params,
+            t,
+            false,
+        );
+        if job
+            .block(
+                link,
+                &b,
+                [
+                    &mut l[chunk_start..chunk_end],
+                    &mut r[chunk_start..chunk_end],
+                ],
+            )
+            .is_err()
+        {
+            silence(l, r);
+            return false;
+        }
+        chunk_start = chunk_end;
     }
+    true
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

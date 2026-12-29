@@ -3,7 +3,7 @@
 //!
 //! Pure: no I/O, no state.
 
-use summoner_proto::plugin::{AuClass, PluginKey, ScanClass, Vst3Class, au_code_bytes};
+use summoner_proto::plugin::{AuClass, ClapClass, PluginKey, ScanClass, Vst3Class, au_code_bytes};
 
 /// One class's key and display facts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +48,7 @@ pub fn class_facts(class: &ScanClass) -> Result<ClassFacts, NotAPlugin> {
     match class {
         ScanClass::Vst3(c) => vst3_facts(c),
         ScanClass::Au(c) => au_facts(c),
+        ScanClass::Clap(c) => clap_facts(c),
         _ => Err(NotAPlugin::OtherCategory),
     }
 }
@@ -149,7 +150,7 @@ fn vst3_key(class_id: &str) -> Result<PluginKey, NotAPlugin> {
                 Ok(key)
             }
         }
-        PluginKey::Au { .. } => Err(NotAPlugin::BadKey(
+        PluginKey::Au { .. } | PluginKey::Clap { .. } => Err(NotAPlugin::BadKey(
             "the class id did not parse as a VST3 key".to_owned(),
         )),
     }
@@ -184,7 +185,7 @@ fn au_facts(c: &AuClass) -> Result<ClassFacts, NotAPlugin> {
     let key = PluginKey::parse(&text).map_err(NotAPlugin::BadKey)?;
     let codes = match &key {
         PluginKey::Au { codes } => *codes,
-        PluginKey::Vst3 { .. } => {
+        PluginKey::Vst3 { .. } | PluginKey::Clap { .. } => {
             return Err(NotAPlugin::BadKey(
                 "the codes did not parse as an Audio Unit key".to_owned(),
             ));
@@ -248,4 +249,92 @@ fn au_facts(c: &AuClass) -> Result<ClassFacts, NotAPlugin> {
 /// `au_code_bytes`, so each byte is printable ASCII.
 fn code_text(code: u32) -> String {
     code.to_be_bytes().iter().map(|&b| b as char).collect()
+}
+
+// ---------------------------------------------------------------------------
+// CLAP
+// ---------------------------------------------------------------------------
+
+fn clap_facts(c: &ClapClass) -> Result<ClassFacts, NotAPlugin> {
+    if c.instantiated == Some(false) {
+        return Err(NotAPlugin::NotCreated);
+    }
+
+    let text = format!("clap:{}", c.clap_id);
+    let key = PluginKey::parse(&text).map_err(NotAPlugin::BadKey)?;
+    if !matches!(key, PluginKey::Clap { .. }) {
+        return Err(NotAPlugin::BadKey(
+            "the id did not parse as a CLAP key".to_owned(),
+        ));
+    }
+
+    let name = clean(&c.name);
+    if name.is_empty() {
+        return Err(NotAPlugin::NoName);
+    }
+
+    let vendor = clean(&c.vendor);
+    let version = clean(&c.version);
+
+    let mut category = String::new();
+    let mut is_instrument = false;
+    for feat in &c.features {
+        let piece = clean(feat);
+        if piece.is_empty() {
+            continue;
+        }
+        if piece.eq_ignore_ascii_case("instrument") {
+            is_instrument = true;
+        }
+        if !category.is_empty() {
+            category.push('|');
+        }
+        category.push_str(&piece);
+    }
+
+    Ok(ClassFacts {
+        key,
+        path: c.path.clone(),
+        name,
+        vendor,
+        version,
+        category,
+        is_instrument,
+        inputs: c.inputs,
+        outputs: c.outputs,
+    })
+}
+
+#[cfg(test)]
+mod clap_tests {
+    use super::*;
+
+    #[test]
+    fn clap_class_facts_extract_key_features_and_instrument_flag() {
+        let mut cl = ClapClass::default();
+        cl.path = "/lab/summoner-lab-clap.clap".into();
+        cl.clap_id = "org.summoner.lab.clap.synth".into();
+        cl.name = "  Summoner CLAP Synth  ".into();
+        cl.vendor = "Summoner Lab".into();
+        cl.version = "1.2.0".into();
+        cl.features = vec!["instrument".into(), "synthesizer".into(), "stereo".into()];
+        cl.instantiated = Some(true);
+        cl.inputs = Some(0);
+        cl.outputs = Some(2);
+
+        let facts = class_facts(&ScanClass::Clap(cl)).expect("CLAP facts");
+        assert_eq!(
+            facts.key,
+            PluginKey::Clap {
+                id: "org.summoner.lab.clap.synth".into()
+            }
+        );
+        assert_eq!(facts.name, "Summoner CLAP Synth");
+        assert_eq!(facts.vendor, "Summoner Lab");
+        assert_eq!(facts.version, "1.2.0");
+        assert_eq!(facts.category, "instrument|synthesizer|stereo");
+        assert!(facts.is_instrument);
+        assert_eq!(facts.inputs, Some(0));
+        assert_eq!(facts.outputs, Some(2));
+    }
 }

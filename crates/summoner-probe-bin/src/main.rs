@@ -83,9 +83,10 @@ fn main() {
     let format = match bundle.extension().and_then(|e| e.to_str()) {
         Some("vst3") => summoner_probe::ScanFormat::Vst3,
         Some("component") => summoner_probe::ScanFormat::Au,
+        Some("clap") => summoner_probe::ScanFormat::Clap,
         _ => {
             eprintln!(
-                "summoner-scan-probe: {}: not a .vst3 or .component bundle",
+                "summoner-scan-probe: {}: not a .vst3, .component or .clap bundle",
                 bundle.display()
             );
             std::process::exit(64);

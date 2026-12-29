@@ -29,8 +29,10 @@ pub use region::{ChildPage, Region};
 #[cfg(loom)]
 pub use rt::Mutant;
 pub use rt::{
-    AudioCounters, ChainLink, ChainState, Chase, ChaseNote, ChaseQuery, ChaseStats, HeldNotes,
-    MAX_CHASED_EDGES, MidiEvent, Tempo, Transport, Visit, chase_frames,
+    AudioCounters, BlockEvents, ChainLink, ChainState, Chase, ChaseNote, ChaseQuery, ChaseStats,
+    HeldNotes, MAX_CHASED_EDGES, MAX_DRY_LATENCY, MidiEvent, NoteExpression, NoteExpressionKind,
+    ParamChange, SysExEvent, SysExPacket, Tempo, Transport, Visit, chase_frames,
+    dry_latency_for_rate,
 };
 
 /// The crate's refusal with a reason (a render set not admitted, a configuration refused). Its `Display` is the

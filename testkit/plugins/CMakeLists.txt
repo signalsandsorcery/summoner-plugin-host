@@ -87,6 +87,46 @@ set_tests_properties(summoner_lab_malloccount_selftest PROPERTIES
 
 endif()
 
+# --- CLAP 1.2: clean-room C ABI test plugins (built without external SDKs) ------------------------------------------
+if(APPLE)
+  file(WRITE "${CMAKE_BINARY_DIR}/clap_export.exp" "_clap_entry\n")
+  add_library(summoner-lab-clap MODULE clap/lab_clap.c)
+  set_target_properties(summoner-lab-clap PROPERTIES
+    C_STANDARD 11
+    BUNDLE TRUE
+    BUNDLE_EXTENSION clap
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/vst3/Info.plist.in
+    MACOSX_BUNDLE_BUNDLE_NAME summoner-lab-clap
+    MACOSX_BUNDLE_GUI_IDENTIFIER org.summoner.testkit.clap
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/clap)
+  target_link_options(summoner-lab-clap PRIVATE -exported_symbols_list "${CMAKE_BINARY_DIR}/clap_export.exp")
+
+  add_library(summoner-lab-clap-flat SHARED clap/lab_clap.c)
+  set_target_properties(summoner-lab-clap-flat PROPERTIES
+    C_STANDARD 11
+    PREFIX ""
+    SUFFIX ".clap"
+    OUTPUT_NAME summoner-lab-clap-flat
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/clap)
+  target_link_options(summoner-lab-clap-flat PRIVATE -exported_symbols_list "${CMAKE_BINARY_DIR}/clap_export.exp")
+elseif(WIN32)
+  add_library(summoner-lab-clap MODULE clap/lab_clap.c)
+  set_target_properties(summoner-lab-clap PROPERTIES
+    C_STANDARD 11
+    PREFIX ""
+    SUFFIX ".clap"
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/clap
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/clap)
+else()
+  add_library(summoner-lab-clap MODULE clap/lab_clap.c)
+  set_target_properties(summoner-lab-clap PROPERTIES
+    C_STANDARD 11
+    PREFIX ""
+    SUFFIX ".clap"
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/clap)
+  target_link_options(summoner-lab-clap PRIVATE -Wl,--no-undefined)
+endif()
+
 # --- VST3: the cores as VST3 bundles, from the pinned SDK's sources by path -----------------------------------------
 # SUMMONER_VST3_SDK_ROOT is tools/vst3-sdk.sh's verified include root (tools/build-plugins.sh passes it). The SDK files
 # compiled are exactly this list (VENDORED.md names it too); the SDK's own CMake is never run.
@@ -189,7 +229,7 @@ if(DEFINED SUMMONER_VST3_SDK_ROOT)
     # The scan and behaviour fixtures, as on macOS (the list and kinds below), but for fpcr (the arm64 FPCR register).
     # The editor's view is its own here (vst3/lab_view_win32.cpp, an HWND).
     foreach(fix hang badstate needsnote knobs moves statectl ctxmidi editor atexit titles params quad wide14 wide41 wide26 sidechain
-            refusesetup)
+            refusesetup sample64)
       string(TOUPPER ${fix} FIX)
       set(target summoner-lab-${fix})
       set(kindn 3)
@@ -197,7 +237,8 @@ if(DEFINED SUMMONER_VST3_SDK_ROOT)
         set(kindn 2)
       endif()
       if(fix STREQUAL statectl OR fix STREQUAL editor OR fix STREQUAL atexit OR fix STREQUAL titles
-         OR fix STREQUAL params OR fix STREQUAL quad OR fix MATCHES "^wide" OR fix STREQUAL sidechain OR fix STREQUAL refusesetup)
+         OR fix STREQUAL params OR fix STREQUAL quad OR fix MATCHES "^wide" OR fix STREQUAL sidechain
+         OR fix STREQUAL refusesetup OR fix STREQUAL sample64)
         set(kindn 1)
       endif()
       add_library(${target} MODULE vst3/lab_vst3.cpp)
@@ -266,7 +307,7 @@ if(DEFINED SUMMONER_VST3_SDK_ROOT)
     # The scan and behaviour fixtures, as on macOS (the list and kinds below), but for the editor (it has no X11 view
     # yet) and fpcr (the arm64 FPCR register).
     foreach(fix hang badstate needsnote knobs moves statectl ctxmidi atexit titles params quad wide14 wide41 wide26
-            sidechain refusesetup)
+            sidechain refusesetup sample64)
       string(TOUPPER ${fix} FIX)
       set(kindn 1)
       if(fix MATCHES "^(hang|badstate|knobs|moves)$")
@@ -351,7 +392,7 @@ if(DEFINED SUMMONER_VST3_SDK_ROOT)
   # setupProcessing (clean-room pins of the VST3 load-time setup and default channel count).
   # moves = an effect whose latency changes at a fixed place in the song, for renders that must not depend on time.
   foreach(fix hang badstate needsnote knobs moves statectl ctxmidi editor atexit titles fpcr params quad wide14 wide41 wide26
-          sidechain refusesetup)
+          sidechain refusesetup sample64)
     string(TOUPPER ${fix} FIX)
     set(t summoner-lab-${fix})
     set(kindn 3)
@@ -359,7 +400,8 @@ if(DEFINED SUMMONER_VST3_SDK_ROOT)
       set(kindn 2)
     endif()
     if(fix STREQUAL statectl OR fix STREQUAL editor OR fix STREQUAL atexit OR fix STREQUAL titles OR fix STREQUAL params
-       OR fix STREQUAL quad OR fix MATCHES "^wide" OR fix STREQUAL sidechain OR fix STREQUAL refusesetup)
+       OR fix STREQUAL quad OR fix MATCHES "^wide" OR fix STREQUAL sidechain OR fix STREQUAL refusesetup
+       OR fix STREQUAL sample64)
       set(kindn 1)
     endif()
     add_library(${t} MODULE vst3/lab_vst3.cpp)

@@ -73,6 +73,7 @@ pub fn convert_midi(
             let mut n = event(offset, sys::NOTE_OFF, ch);
             n.pitch = i16::from(d1);
             n.velocity = unit_f32(d2);
+            n.note_id = (i32::from(ch & 0x0f) << 8) | i32::from(d1 & 0x7f);
             Vst3Midi::Event(n)
         }
         0x90 => {
@@ -80,11 +81,13 @@ pub fn convert_midi(
                 let mut n = event(offset, sys::NOTE_ON, ch);
                 n.pitch = i16::from(d1);
                 n.velocity = unit_f32(d2);
+                n.note_id = (i32::from(ch & 0x0f) << 8) | i32::from(d1 & 0x7f);
                 Vst3Midi::Event(n)
             } else {
                 let mut n = event(offset, sys::NOTE_OFF, ch);
                 n.pitch = i16::from(d1);
                 n.velocity = 0.0;
+                n.note_id = (i32::from(ch & 0x0f) << 8) | i32::from(d1 & 0x7f);
                 Vst3Midi::Event(n)
             }
         }
@@ -92,6 +95,7 @@ pub fn convert_midi(
             let mut n = event(offset, sys::POLY_PRESSURE, ch);
             n.pitch = i16::from(clamp7(d1));
             n.velocity = unit_f32(clamp7(d2));
+            n.note_id = (i32::from(ch & 0x0f) << 8) | i32::from(d1 & 0x7f);
             Vst3Midi::Event(n)
         }
         0xB0 => point(mapped(chi, usize::from(clamp7(d1))), offset, unit_f64(d2)),

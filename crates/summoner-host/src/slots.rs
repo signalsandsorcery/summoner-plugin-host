@@ -20,6 +20,7 @@ mod au;
 pub struct Context {
     pub ch_in: u32,
     pub ch_out: u32,
+    pub aux_in_channels: u32,
 }
 
 /// Makes the slot's plugin, or says why it could not.
@@ -58,6 +59,17 @@ pub fn describe(r: &PluginRef, slot: usize) -> Option<Described> {
     if let Some(slot) = au::describe(r) {
         return Some(slot);
     }
+    if let Some(d) = summoner_format_clap::desc::of_ref(r) {
+        return Some(Described {
+            name: d.name.clone(),
+            test_double: false,
+            make: Box::new(move |c| {
+                summoner_format_clap::load_with_aux(&d, c.ch_in, c.aux_in_channels, c.ch_out)
+                    .map(|p| Arc::new(p) as Arc<dyn Plugin>)
+                    .map_err(String::from)
+            }),
+        });
+    }
     // A real VST3 slot, loaded by its absolute path and class id; with a `--plugin-root`, only at
     // `<root>/vst3/<name>.vst3` (the lexical half, before anything is touched; the lstat and pin checks
     // follow in the load).
@@ -70,7 +82,7 @@ pub fn describe(r: &PluginRef, slot: usize) -> Option<Described> {
             if let Some(root) = PLUGIN_ROOT.get() {
                 root.admits(&d.file)?;
             }
-            summoner_format_vst3::load(&d, c.ch_in, c.ch_out)
+            summoner_format_vst3::load_with_aux(&d, c.ch_in, c.aux_in_channels, c.ch_out)
                 .map(|p| Arc::new(p) as Arc<dyn Plugin>)
                 .map_err(String::from)
         }),

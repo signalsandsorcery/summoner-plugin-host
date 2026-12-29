@@ -9,6 +9,9 @@
 #[non_exhaustive] pub struct summoner_proc::EditorAttach
 #[non_exhaustive] pub struct summoner_proc::Io
 #[non_exhaustive] pub struct summoner_proc::ParamMeta
+#[repr(C)] pub struct summoner_proc::ParamChange
+#[repr(C)] pub struct summoner_proc::SysExPacket
+#[repr(u16)] pub enum summoner_proc::NoteExpressionKind
 impl core::clone::Clone for summoner_proc::AuUnit
 impl core::clone::Clone for summoner_proc::Chunks
 impl core::clone::Clone for summoner_proc::EditorAttach
@@ -17,11 +20,15 @@ impl core::clone::Clone for summoner_proc::Error
 impl core::clone::Clone for summoner_proc::HostWindow
 impl core::clone::Clone for summoner_proc::Io
 impl core::clone::Clone for summoner_proc::MidiEvent
+impl core::clone::Clone for summoner_proc::NoteExpression
+impl core::clone::Clone for summoner_proc::NoteExpressionKind
 impl core::clone::Clone for summoner_proc::Notice
+impl core::clone::Clone for summoner_proc::ParamChange
 impl core::clone::Clone for summoner_proc::ParamMeta
 impl core::clone::Clone for summoner_proc::ParentWindow
 impl core::clone::Clone for summoner_proc::SetOutcome
 impl core::clone::Clone for summoner_proc::StateKind
+impl core::clone::Clone for summoner_proc::SysExPacket
 impl core::clone::Clone for summoner_proc::Transport
 impl core::clone::TrivialClone for summoner_proc::AuUnit
 impl core::clone::TrivialClone for summoner_proc::EditorAttach
@@ -29,9 +36,13 @@ impl core::clone::TrivialClone for summoner_proc::EditorSource
 impl core::clone::TrivialClone for summoner_proc::HostWindow
 impl core::clone::TrivialClone for summoner_proc::Io
 impl core::clone::TrivialClone for summoner_proc::MidiEvent
+impl core::clone::TrivialClone for summoner_proc::NoteExpression
+impl core::clone::TrivialClone for summoner_proc::NoteExpressionKind
 impl core::clone::TrivialClone for summoner_proc::Notice
+impl core::clone::TrivialClone for summoner_proc::ParamChange
 impl core::clone::TrivialClone for summoner_proc::ParentWindow
 impl core::clone::TrivialClone for summoner_proc::StateKind
+impl core::clone::TrivialClone for summoner_proc::SysExPacket
 impl core::clone::TrivialClone for summoner_proc::Transport
 impl core::cmp::Eq for summoner_proc::AuUnit
 impl core::cmp::Eq for summoner_proc::Chunks
@@ -40,10 +51,12 @@ impl core::cmp::Eq for summoner_proc::Error
 impl core::cmp::Eq for summoner_proc::HostWindow
 impl core::cmp::Eq for summoner_proc::Io
 impl core::cmp::Eq for summoner_proc::MidiEvent
+impl core::cmp::Eq for summoner_proc::NoteExpressionKind
 impl core::cmp::Eq for summoner_proc::Notice
 impl core::cmp::Eq for summoner_proc::ParentWindow
 impl core::cmp::Eq for summoner_proc::SetOutcome
 impl core::cmp::Eq for summoner_proc::StateKind
+impl core::cmp::Eq for summoner_proc::SysExPacket
 impl core::cmp::PartialEq for summoner_proc::AuUnit
 impl core::cmp::PartialEq for summoner_proc::Chunks
 impl core::cmp::PartialEq for summoner_proc::EditorSource
@@ -51,11 +64,15 @@ impl core::cmp::PartialEq for summoner_proc::Error
 impl core::cmp::PartialEq for summoner_proc::HostWindow
 impl core::cmp::PartialEq for summoner_proc::Io
 impl core::cmp::PartialEq for summoner_proc::MidiEvent
+impl core::cmp::PartialEq for summoner_proc::NoteExpression
+impl core::cmp::PartialEq for summoner_proc::NoteExpressionKind
 impl core::cmp::PartialEq for summoner_proc::Notice
+impl core::cmp::PartialEq for summoner_proc::ParamChange
 impl core::cmp::PartialEq for summoner_proc::ParamMeta
 impl core::cmp::PartialEq for summoner_proc::ParentWindow
 impl core::cmp::PartialEq for summoner_proc::SetOutcome
 impl core::cmp::PartialEq for summoner_proc::StateKind
+impl core::cmp::PartialEq for summoner_proc::SysExPacket
 impl core::cmp::PartialEq for summoner_proc::Transport
 impl core::convert::From<&str> for summoner_proc::Error
 impl core::convert::From<alloc::string::String> for summoner_proc::Error
@@ -63,7 +80,11 @@ impl core::convert::From<summoner_proc::Error> for alloc::string::String
 impl core::default::Default for summoner_proc::Chunks
 impl core::default::Default for summoner_proc::Io
 impl core::default::Default for summoner_proc::MidiEvent
+impl core::default::Default for summoner_proc::NoteExpression
+impl core::default::Default for summoner_proc::NoteExpressionKind
+impl core::default::Default for summoner_proc::ParamChange
 impl core::default::Default for summoner_proc::ParamMeta
+impl core::default::Default for summoner_proc::SysExPacket
 impl core::default::Default for summoner_proc::Transport
 impl core::error::Error for summoner_proc::Error
 impl core::fmt::Debug for summoner_proc::AuUnit
@@ -74,22 +95,31 @@ impl core::fmt::Debug for summoner_proc::Error
 impl core::fmt::Debug for summoner_proc::HostWindow
 impl core::fmt::Debug for summoner_proc::Io
 impl core::fmt::Debug for summoner_proc::MidiEvent
+impl core::fmt::Debug for summoner_proc::NoteExpression
+impl core::fmt::Debug for summoner_proc::NoteExpressionKind
 impl core::fmt::Debug for summoner_proc::Notice
+impl core::fmt::Debug for summoner_proc::ParamChange
 impl core::fmt::Debug for summoner_proc::ParamMeta
 impl core::fmt::Debug for summoner_proc::ParentWindow
 impl core::fmt::Debug for summoner_proc::SetOutcome
 impl core::fmt::Debug for summoner_proc::StateKind
+impl core::fmt::Debug for summoner_proc::SysExPacket
 impl core::fmt::Debug for summoner_proc::Transport
 impl core::fmt::Display for summoner_proc::Error
+impl core::hash::Hash for summoner_proc::NoteExpressionKind
 impl core::marker::Copy for summoner_proc::AuUnit
 impl core::marker::Copy for summoner_proc::EditorAttach
 impl core::marker::Copy for summoner_proc::EditorSource
 impl core::marker::Copy for summoner_proc::HostWindow
 impl core::marker::Copy for summoner_proc::Io
 impl core::marker::Copy for summoner_proc::MidiEvent
+impl core::marker::Copy for summoner_proc::NoteExpression
+impl core::marker::Copy for summoner_proc::NoteExpressionKind
 impl core::marker::Copy for summoner_proc::Notice
+impl core::marker::Copy for summoner_proc::ParamChange
 impl core::marker::Copy for summoner_proc::ParentWindow
 impl core::marker::Copy for summoner_proc::StateKind
+impl core::marker::Copy for summoner_proc::SysExPacket
 impl core::marker::Copy for summoner_proc::Transport
 impl core::marker::Send for summoner_proc::AuUnit
 impl core::marker::Send for summoner_proc::Chunks
@@ -99,11 +129,15 @@ impl core::marker::Send for summoner_proc::Error
 impl core::marker::Send for summoner_proc::HostWindow
 impl core::marker::Send for summoner_proc::Io
 impl core::marker::Send for summoner_proc::MidiEvent
+impl core::marker::Send for summoner_proc::NoteExpression
+impl core::marker::Send for summoner_proc::NoteExpressionKind
 impl core::marker::Send for summoner_proc::Notice
+impl core::marker::Send for summoner_proc::ParamChange
 impl core::marker::Send for summoner_proc::ParamMeta
 impl core::marker::Send for summoner_proc::ParentWindow
 impl core::marker::Send for summoner_proc::SetOutcome
 impl core::marker::Send for summoner_proc::StateKind
+impl core::marker::Send for summoner_proc::SysExPacket
 impl core::marker::Send for summoner_proc::Transport
 impl core::marker::Sync for summoner_proc::AuUnit
 impl core::marker::Sync for summoner_proc::Chunks
@@ -113,22 +147,45 @@ impl core::marker::Sync for summoner_proc::Error
 impl core::marker::Sync for summoner_proc::HostWindow
 impl core::marker::Sync for summoner_proc::Io
 impl core::marker::Sync for summoner_proc::MidiEvent
+impl core::marker::Sync for summoner_proc::NoteExpression
+impl core::marker::Sync for summoner_proc::NoteExpressionKind
 impl core::marker::Sync for summoner_proc::Notice
+impl core::marker::Sync for summoner_proc::ParamChange
 impl core::marker::Sync for summoner_proc::ParamMeta
 impl core::marker::Sync for summoner_proc::ParentWindow
 impl core::marker::Sync for summoner_proc::SetOutcome
 impl core::marker::Sync for summoner_proc::StateKind
+impl core::marker::Sync for summoner_proc::SysExPacket
 impl core::marker::Sync for summoner_proc::Transport
 impl runecraft_rt::arena::RtMem for summoner_proc::Io
 impl runecraft_rt::arena::RtMem for summoner_proc::MidiEvent
+impl runecraft_rt::arena::RtMem for summoner_proc::NoteExpression
+impl runecraft_rt::arena::RtMem for summoner_proc::ParamChange
+impl runecraft_rt::arena::RtMem for summoner_proc::SysExPacket
+impl<'a> core::clone::Clone for summoner_proc::BlockExt<'a>
+impl<'a> core::clone::TrivialClone for summoner_proc::BlockExt<'a>
+impl<'a> core::default::Default for summoner_proc::BlockExt<'a>
+impl<'a> core::marker::Copy for summoner_proc::BlockExt<'a>
 impl<'a> core::marker::Send for summoner_proc::Block<'a>
+impl<'a> core::marker::Send for summoner_proc::BlockExt<'a>
 impl<'a> core::marker::Sync for summoner_proc::Block<'a>
+impl<'a> core::marker::Sync for summoner_proc::BlockExt<'a>
 impl<T: core::marker::Copy + runecraft_rt::arena::RtMem> runecraft_rt::arena::RtMem for summoner_proc::RtVec<T>
 impl<T: core::marker::Copy> core::ops::deref::Deref for summoner_proc::RtVec<T>
 impl<T: core::marker::Copy> core::ops::deref::DerefMut for summoner_proc::RtVec<T>
 impl<T> core::marker::Send for summoner_proc::RtVec<T> where runecraft_rt::arena::ArenaSlice<T>: core::marker::Send
 impl<T> core::marker::Sync for summoner_proc::RtVec<T> where runecraft_rt::arena::ArenaSlice<T>: core::marker::Sync
+pub const fn summoner_proc::Io::with_aux(inputs: u32, outputs: u32, aux_inputs: u32) -> summoner_proc::Io
+pub const fn summoner_proc::NoteExpression::new(offset: u32, kind: summoner_proc::NoteExpressionKind, channel: u8, key: u8, value: f64) -> summoner_proc::NoteExpression
+pub const fn summoner_proc::NoteExpression::with_note_id(offset: u32, kind: summoner_proc::NoteExpressionKind, channel: u8, key: u8, note_id: i32, value: f64) -> summoner_proc::NoteExpression
+pub const fn summoner_proc::NoteExpressionKind::code(self) -> u16
+pub const fn summoner_proc::NoteExpressionKind::from_code(code: u16) -> core::option::Option<summoner_proc::NoteExpressionKind>
+pub const fn summoner_proc::ParamChange::at(index: u32, value: f32, offset: u32) -> summoner_proc::ParamChange
+pub const fn summoner_proc::ParamChange::new(index: u32, value: f32) -> summoner_proc::ParamChange
+pub const fn summoner_proc::round_max_frames(frames: usize) -> usize
+pub const summoner_proc::BlockExt::EMPTY: summoner_proc::BlockExt<'static> = _
 pub const summoner_proc::Io::STEREO: summoner_proc::Io = _
+pub const summoner_proc::MAX_SYSEX_BYTES: usize = 256
 pub const summoner_proc::RESTART_WATCH: core::time::Duration = _
 pub const summoner_proc::RESTART_WATCH_POLL: core::time::Duration = _
 pub const summoner_proc::RT_OWNER: runecraft_rt::arena::Owner = runecraft_rt::arena::Owner::Host
@@ -136,21 +193,38 @@ pub field summoner_proc::Block::channels: &'a mut [runecraft_rt::arena::ArenaSli
 pub field summoner_proc::Block::frames: usize
 pub field summoner_proc::Block::midi: &'a [summoner_proc::MidiEvent]
 pub field summoner_proc::Block::transport: &'a summoner_proc::Transport
+pub field summoner_proc::BlockExt::aux_inputs: &'a [runecraft_rt::arena::ArenaSlice<f32>]
+pub field summoner_proc::BlockExt::note_expressions: &'a [summoner_proc::NoteExpression]
+pub field summoner_proc::BlockExt::params: &'a [summoner_proc::ParamChange]
+pub field summoner_proc::BlockExt::sysex: &'a [summoner_proc::SysExPacket]
 pub field summoner_proc::Chunks::first: core::option::Option<alloc::vec::Vec<u8>>
 pub field summoner_proc::Chunks::second: core::option::Option<alloc::vec::Vec<u8>>
 pub field summoner_proc::EditorAttach::host: summoner_proc::HostWindow
 pub field summoner_proc::EditorAttach::parent: summoner_proc::ParentWindow
+pub field summoner_proc::Io::aux_inputs: u32
 pub field summoner_proc::Io::inputs: u32
 pub field summoner_proc::Io::outputs: u32
 pub field summoner_proc::MidiEvent::data: [u8; 16]
 pub field summoner_proc::MidiEvent::len: u8
 pub field summoner_proc::MidiEvent::offset: u32
+pub field summoner_proc::NoteExpression::channel: u8
+pub field summoner_proc::NoteExpression::key: u8
+pub field summoner_proc::NoteExpression::kind: summoner_proc::NoteExpressionKind
+pub field summoner_proc::NoteExpression::note_id: i32
+pub field summoner_proc::NoteExpression::offset: u32
+pub field summoner_proc::NoteExpression::value: f64
+pub field summoner_proc::ParamChange::index: u32
+pub field summoner_proc::ParamChange::offset: u32
+pub field summoner_proc::ParamChange::value: f32
 pub field summoner_proc::ParamMeta::automatable: bool
 pub field summoner_proc::ParamMeta::default: f32
 pub field summoner_proc::ParamMeta::label: alloc::string::String
 pub field summoner_proc::ParamMeta::order: u32
 pub field summoner_proc::ParamMeta::plugin_id: u32
 pub field summoner_proc::ParamMeta::step_count: u32
+pub field summoner_proc::SysExPacket::data: [u8; 256]
+pub field summoner_proc::SysExPacket::len: u16
+pub field summoner_proc::SysExPacket::offset: u32
 pub field summoner_proc::Transport::bar_start_ppq: f64
 pub field summoner_proc::Transport::bpm: f64
 pub field summoner_proc::Transport::flags: u32
@@ -167,6 +241,7 @@ pub fn summoner_proc::AuUnit::raw(self) -> usize
 pub fn summoner_proc::Chunks::new(first: core::option::Option<alloc::vec::Vec<u8>>, second: core::option::Option<alloc::vec::Vec<u8>>) -> summoner_proc::Chunks
 pub fn summoner_proc::Dsp::io(&self) -> summoner_proc::Io
 pub fn summoner_proc::Dsp::process(&mut self, block: &mut summoner_proc::Block<'_>) -> bool
+pub fn summoner_proc::Dsp::process_extended(&mut self, block: &mut summoner_proc::Block<'_>, ext: &summoner_proc::BlockExt<'_>) -> bool {provided}
 pub fn summoner_proc::Dsp::reactivate(&mut self) -> core::result::Result<(), summoner_proc::Error> {provided}
 pub fn summoner_proc::Dsp::reset(&mut self)
 pub fn summoner_proc::EditorAttach::new(parent: summoner_proc::ParentWindow, host: summoner_proc::HostWindow) -> summoner_proc::EditorAttach
@@ -219,15 +294,19 @@ pub fn summoner_proc::RtVec::clear(&mut self)
 pub fn summoner_proc::RtVec::new(cap: usize, fill: T) -> summoner_proc::RtVec<T>
 pub fn summoner_proc::RtVec::push(&mut self, v: T) -> bool
 pub fn summoner_proc::RtVec::storage(&self) -> &[T]
+pub fn summoner_proc::SysExPacket::from_bytes(offset: u32, bytes: &[u8]) -> summoner_proc::SysExPacket
+pub fn summoner_proc::SysExPacket::payload(&self) -> &[u8]
 pub fn summoner_proc::rt_line(n: usize) -> runecraft_rt::arena::ArenaSlice<f32>
 pub fn summoner_proc::unwired_channels(n: usize, frames: usize, value: f32) -> alloc::vec::Vec<runecraft_rt::arena::ArenaSlice<f32>>
 pub fn summoner_proc::warm_channels(n: usize, frames: usize)
 pub fn summoner_proc::with_channels<R>(chans: &mut [alloc::vec::Vec<f32>], f: impl core::ops::function::FnOnce(&mut [runecraft_rt::arena::ArenaSlice<f32>]) -> R) -> R
 pub struct summoner_proc::AuUnit(_);
 pub struct summoner_proc::Block<'a>
+pub struct summoner_proc::BlockExt<'a>
 pub struct summoner_proc::Error(_);
 pub struct summoner_proc::HostWindow {private fields}
 pub struct summoner_proc::MidiEvent
+pub struct summoner_proc::NoteExpression
 pub struct summoner_proc::RtVec<T: core::marker::Copy> {private fields}
 pub struct summoner_proc::Transport
 pub trait summoner_proc::Dsp: core::marker::Send
@@ -235,6 +314,13 @@ pub trait summoner_proc::Plugin: core::marker::Send + core::marker::Sync
 pub type summoner_proc::ResizeHookFn = unsafe extern "C" fn(*mut core::ffi::c_void, i32, *mut f64, *mut f64) -> i32
 pub variant summoner_proc::EditorSource::AuUnit(summoner_proc::AuUnit)
 pub variant summoner_proc::EditorSource::None
+pub variant summoner_proc::NoteExpressionKind::Brightness = 5
+pub variant summoner_proc::NoteExpressionKind::Expression = 4
+pub variant summoner_proc::NoteExpressionKind::Pan = 1
+pub variant summoner_proc::NoteExpressionKind::Pressure = 6
+pub variant summoner_proc::NoteExpressionKind::Tuning = 2
+pub variant summoner_proc::NoteExpressionKind::Vibrato = 3
+pub variant summoner_proc::NoteExpressionKind::Volume = 0
 pub variant summoner_proc::Notice::Awaiting
 pub variant summoner_proc::Notice::Latency
 pub variant summoner_proc::Notice::None
@@ -248,4 +334,5 @@ pub variant summoner_proc::SetOutcome::FirstOnly(alloc::string::String)
 pub variant summoner_proc::SetOutcome::Refused(alloc::string::String)
 pub variant summoner_proc::StateKind::Au
 pub variant summoner_proc::StateKind::Builtin
+pub variant summoner_proc::StateKind::Clap
 pub variant summoner_proc::StateKind::Vst3

@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The two plugin formats and their roots under `target.noindex/plugins`.
+/// The plugin formats and their roots under `target.noindex/plugins`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Format {
@@ -51,6 +51,8 @@ pub enum Format {
     Au,
     /// A VST3 `.vst3` bundle.
     Vst3,
+    /// A CLAP `.clap` bundle or shared library.
+    Clap,
 }
 
 impl Format {
@@ -58,12 +60,14 @@ impl Format {
         match self {
             Format::Au => "au",
             Format::Vst3 => "vst3",
+            Format::Clap => "clap",
         }
     }
     fn extension(self) -> &'static str {
         match self {
             Format::Au => ".component",
             Format::Vst3 => ".vst3",
+            Format::Clap => ".clap",
         }
     }
 }
@@ -249,6 +253,14 @@ fn is_sha8(s: &str) -> bool {
 
 /// Every regular file in `dir` (already walked: no links), as paths relative to `base`, sorted.
 fn files_under(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> Result<(), Refusal> {
+    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_file()) {
+        out.push(
+            dir.strip_prefix(base)
+                .map_err(|_| Refusal::NotABundle(dir.into()))?
+                .into(),
+        );
+        return Ok(());
+    }
     let entries = std::fs::read_dir(dir).map_err(|_| Refusal::NotABundle(dir.into()))?;
     for e in entries {
         let e = e.map_err(|_| Refusal::NotABundle(dir.into()))?;
@@ -426,13 +438,20 @@ impl Bundle {
         // Lexically inside the development fence: now lstat each segment from SUMMONER_DEV_PLUGIN_ROOTS down (all inside the development fence
         // tree).
         let lsegs = lexical_segments(lab).ok_or(Refusal::NoRoots)?;
-        for i in 0..segs.len() {
+        for i in 0..segs.len().saturating_sub(1) {
             if i + 1 >= lsegs.len() {
                 plain(&crate::lexpath::path_of(&segs[..=i]), true)?;
             }
         }
         let p = crate::lexpath::path_of(&segs);
-        walk(&p, 0)?;
+        let flat_clap = format == Format::Clap
+            && std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file());
+        if flat_clap {
+            plain(&p, false)?;
+        } else {
+            plain(&p, true)?;
+            walk(&p, 0)?;
+        }
         if !in_build {
             // A pin: after the lstat walk (so a link is still refused as one), before anything opens the
             // bundle as a bundle, every file matches the pin's manifest.
@@ -476,9 +495,15 @@ impl Bundle {
         if !has_extension(leaf, format) {
             return Err(Refusal::Extension(p));
         }
-        plain(&p, true)?;
-        if fence.is_some() {
-            walk(&p, 0)?;
+        let flat_clap = format == Format::Clap
+            && std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file());
+        if flat_clap {
+            plain(&p, false)?;
+        } else {
+            plain(&p, true)?;
+            if fence.is_some() {
+                walk(&p, 0)?;
+            }
         }
         Ok(Bundle { path: p, format })
     }
@@ -779,7 +804,7 @@ const RECORDERS: [&str; 2] = [
 pub fn process_images_clean() -> Result<(), crate::images::ForeignImages> {
     let first = first_images().map_err(foreign_observation)?;
     let me = std::env::current_exe().ok();
-    let roots: Vec<PathBuf> = [Format::Au, Format::Vst3]
+    let roots: Vec<PathBuf> = [Format::Au, Format::Vst3, Format::Clap]
         .into_iter()
         .filter_map(allowed_root)
         .chain(pinned_root())
@@ -971,7 +996,7 @@ mod tests {
     fn the_roots_are_this_repos_and_under_the_lab() {
         // The tests are built with SUMMONER_DEV_PLUGIN_ROOTS set.
         let lab = dev_fence().expect("the tests are built with SUMMONER_DEV_PLUGIN_ROOTS");
-        for f in [Format::Au, Format::Vst3] {
+        for f in [Format::Au, Format::Vst3, Format::Clap] {
             let r = allowed_root(f).expect("a root");
             assert!(r.starts_with(lab), "{} under {lab}", r.display());
             assert!(r.ends_with(format!("target.noindex/plugins/{}", f.dir())));

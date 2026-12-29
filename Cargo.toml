@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/summoner-proto", "crates/summoner-rt", "crates/summoner-plugin", "crates/summoner", "crates/summoner-scan", "crates/summoner-testkit", "crates/summoner-sys", "crates/summoner-sys-ui", "crates/summoner-proc", "crates/summoner-format-vst3", "crates/summoner-format-au", "crates/summoner-probe", "crates/summoner-probe-bin", "crates/summoner-testproc", "crates/summoner-host", "crates/summoner-web", "tools/build-host"]
+members = ["crates/summoner-proto", "crates/summoner-rt", "crates/summoner-plugin", "crates/summoner", "crates/summoner-scan", "crates/summoner-testkit", "crates/summoner-sys", "crates/summoner-sys-ui", "crates/summoner-proc", "crates/summoner-format-vst3", "crates/summoner-format-au", "crates/summoner-format-clap", "crates/summoner-probe", "crates/summoner-probe-bin", "crates/summoner-testproc", "crates/summoner-host", "crates/summoner-web", "tools/build-host"]
 
 [workspace.package]
 version = "0.4.3"
@@ -23,6 +23,7 @@ summoner-sys-ui = { path = "crates/summoner-sys-ui" }
 summoner-proc = { path = "crates/summoner-proc" }
 summoner-format-vst3 = { path = "crates/summoner-format-vst3" }
 summoner-format-au = { path = "crates/summoner-format-au" }
+summoner-format-clap = { path = "crates/summoner-format-clap" }
 summoner-probe = { path = "crates/summoner-probe" }
 summoner-probe-bin = { path = "crates/summoner-probe-bin" }
 summoner-testproc = { path = "crates/summoner-testproc" }

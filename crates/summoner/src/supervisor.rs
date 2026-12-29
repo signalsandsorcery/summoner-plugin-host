@@ -222,7 +222,7 @@ fn applied_edit_receipt(
         Ok(state_blob::Blob::Vst3 {
             component: Some(_),
             ..
-        })
+        } | state_blob::Blob::Clap { .. })
     )
     .then_some(sequence)
 }
@@ -832,6 +832,12 @@ impl ChainSpec {
             enabled: Vec::new(),
             param_ids: Arc::from(Vec::new()),
         }
+    }
+
+    /// Rounds `self.geometry.max_frames` up to a multiple of 32 (minimum 32).
+    pub fn with_rounded_frames(mut self) -> ChainSpec {
+        self.geometry = self.geometry.with_rounded_frames();
+        self
     }
 }
 
@@ -3064,6 +3070,7 @@ impl Supervisor {
             msg.max_frames = g.max_frames;
             msg.ch_in = g.ch_in;
             msg.ch_out = g.ch_out;
+            msg.aux_in_channels = g.aux_in_channels;
             msg.max_midi = g.max_midi;
             msg.max_params = g.max_params;
             msg.tap_slot = g.tap_slot;

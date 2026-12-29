@@ -23,13 +23,15 @@ use desc::Description;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use summoner_proc::{Block, Chunks, Dsp, Notice, ParamMeta, Plugin, StateKind};
-use summoner_proto::layout::{BF_BAR_START_VALID, BF_LOOP_POINTS_VALID, BF_LOOPING, BF_PLAYING};
+use summoner_proc::{Block, BlockExt, Chunks, Dsp, Notice, ParamMeta, Plugin, StateKind};
+use summoner_proto::layout::{
+    BF_BAR_START_VALID, BF_LOOP_POINTS_VALID, BF_LOOPING, BF_PLAYING, MAX_CHANNELS,
+};
 use summoner_sys::au::{self as sys, Component, Instance, ParamInfo, Processor};
 use summoner_sys::bundle::{self, Bundle, Format};
 
-/// The lab's chains are stereo; a bus here carries at most this many channels.
-const MAX_CH: usize = 2;
+/// A bus here carries up to 16 spatial audio channels.
+const MAX_CH: usize = MAX_CHANNELS as usize;
 
 /// Resolves a slot (protocol 4.0): the bundle by its absolute path, through the loading policy, registered
 /// in-process (never the system registry), and the ONE `AudioComponents` entry whose three codes are the slot's
@@ -441,6 +443,7 @@ impl Plugin for AuPlugin {
     }
 
     fn prepare_mode(&self, rate: f64, max_frames: usize, offline: bool) -> Box<dyn Dsp> {
+        let max_frames = summoner_proc::round_max_frames(max_frames);
         let i = &self.0;
         let mut inst = i.inst.lock().unwrap();
         i.inputs_refused.store(false, Ordering::Relaxed);
@@ -529,9 +532,17 @@ impl Dsp for AuDsp {
     fn reset(&mut self) {}
 
     fn process(&mut self, b: &mut Block<'_>) -> bool {
+        self.process_extended(b, &BlockExt::EMPTY)
+    }
+
+    fn process_extended(&mut self, b: &mut Block<'_>, ext: &BlockExt<'_>) -> bool {
         let Some(p) = self.processor.as_mut() else {
             return false; // not prepared: THREW
         };
+        let frames = b.frames;
+        if frames == 0 {
+            return true;
+        }
         let inner = &self.inner;
         for (pend, param) in inner.pending.iter().zip(&inner.params) {
             if param.valid && pend.dirty.swap(false, Ordering::Acquire) {
@@ -540,45 +551,132 @@ impl Dsp for AuDsp {
                 p.set_param(info.id, info.min + (info.max - info.min) * v);
             }
         }
-        if self.wants_midi {
-            for m in b.midi {
-                if m.len <= 3 {
-                    p.midi(m.byte(0), m.byte(1), m.byte(2), m.offset);
-                } else {
-                    p.sysex(&m.data[..usize::from(m.len).min(m.data.len())]);
+        // Validate `ext.params` up front and cache the latest UI value (or count dropped invalid indices).
+        let max_off = (frames - 1) as u32;
+        for pc in ext.params {
+            let idx = pc.index as usize;
+            match (inner.params.get(idx), inner.pending.get(idx)) {
+                (Some(Param { valid: true, .. }), Some(pend)) => {
+                    let v = pc.value.clamp(0.0, 1.0);
+                    pend.value.store(v.to_bits(), Ordering::Relaxed);
+                    pend.ui_dirty.store(true, Ordering::Release);
+                }
+                _ => {
+                    inner.dropped.fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
-        let frames = b.frames;
         for (dst, src) in self.inputs.iter_mut().zip(b.channels.iter()) {
             dst[..frames].copy_from_slice(&src[..frames]);
         }
-        let ins: [&[f32]; MAX_CH] =
-            std::array::from_fn(|c| self.inputs.get(c).map_or(&[][..], |v| &v[..frames]));
-        let n_in = self.inputs.len();
-        let n_out = (inner.ch_out as usize).min(b.channels.len());
-        let mut outs = b.channels.iter_mut().take(n_out).map(|v| &mut v[..frames]);
-        let mut o: [&mut [f32]; MAX_CH] = std::array::from_fn(|_| outs.next().unwrap_or(&mut []));
+        let n_in = self.inputs.len().min(MAX_CH);
+        let n_out = (inner.ch_out as usize).min(b.channels.len()).min(MAX_CH);
         let host_time = (b.transport.output_host_time != 0).then_some(b.transport.output_host_time);
-        // The HostCallbacks' answers for this block: the request line's transport, the values VST3's
-        // ProcessContext gets, published before the render (atomics only: no allocation, no lock).
+        let rate = f64::from_bits(inner.rate.load(Ordering::Relaxed)).max(1.0);
         let t = b.transport;
-        p.publish_transport(&sys::HostTransport {
-            ppq: t.ppq,
-            bpm: t.bpm,
-            time_sig_num: t.time_sig & 0xffff,
-            time_sig_den: t.time_sig >> 16,
-            bar_start_ppq: t.bar_start_ppq,
-            bar_valid: t.flags & BF_BAR_START_VALID != 0,
-            loop_start_ppq: t.loop_start_ppq,
-            loop_end_ppq: t.loop_end_ppq,
-            loop_valid: t.flags & BF_LOOP_POINTS_VALID != 0,
-            playing: t.flags & BF_PLAYING != 0,
-            looping: t.flags & BF_LOOPING != 0,
-            time_samples: t.time_samples,
-        });
-        p.render(&ins[..n_in], &mut o[..n_out], frames, host_time)
-            .is_ok()
+
+        // Split into sample-accurate sub-blocks at every distinct parameter change offset `0 < off < frames` so
+        // intra-block parameter automation takes effect on the exact sample frame with zero heap allocations.
+        let mut sub_start = 0usize;
+        let mut mi = 0usize;
+        let mut si = 0usize;
+        while sub_start < frames {
+            // Apply every valid parameter change falling at `sub_start` before rendering this sub-block.
+            for pc in ext.params {
+                let off = pc.offset.min(max_off) as usize;
+                if off == sub_start
+                    && let Some(param) = inner.params.get(pc.index as usize)
+                    && param.valid
+                {
+                    let v = pc.value.clamp(0.0, 1.0);
+                    let info = &param.info;
+                    p.set_param(info.id, info.min + (info.max - info.min) * v);
+                }
+            }
+            // Find the next parameter boundary strictly after `sub_start`.
+            let mut sub_end = frames;
+            for pc in ext.params {
+                let off = pc.offset.min(max_off) as usize;
+                if off > sub_start
+                    && off < sub_end
+                    && inner.params.get(pc.index as usize).is_some_and(|p| p.valid)
+                {
+                    sub_end = off;
+                }
+            }
+            let sub_len = sub_end - sub_start;
+
+            if self.wants_midi {
+                while mi < b.midi.len() {
+                    let m = &b.midi[mi];
+                    let off = (m.offset as usize).min(frames - 1);
+                    if off >= sub_end {
+                        break;
+                    }
+                    let local_off = off.saturating_sub(sub_start) as u32;
+                    if m.len <= 3 {
+                        p.midi(m.byte(0), m.byte(1), m.byte(2), local_off);
+                    } else {
+                        p.sysex(&m.data[..usize::from(m.len).min(m.data.len())]);
+                    }
+                    mi += 1;
+                }
+                while si < ext.sysex.len() {
+                    let sx = &ext.sysex[si];
+                    let off = (sx.offset as usize).min(frames - 1);
+                    if off >= sub_end {
+                        break;
+                    }
+                    let payload = sx.payload();
+                    if !payload.is_empty() {
+                        p.sysex(payload);
+                    }
+                    si += 1;
+                }
+            }
+
+            let dt = sub_start as f64 / rate;
+            let ppq = if t.flags & BF_PLAYING != 0 && t.bpm > 0.0 {
+                t.ppq + dt * (t.bpm / 60.0)
+            } else {
+                t.ppq
+            };
+            p.publish_transport(&sys::HostTransport {
+                ppq,
+                bpm: t.bpm,
+                time_sig_num: t.time_sig & 0xffff,
+                time_sig_den: t.time_sig >> 16,
+                bar_start_ppq: t.bar_start_ppq,
+                bar_valid: t.flags & BF_BAR_START_VALID != 0,
+                loop_start_ppq: t.loop_start_ppq,
+                loop_end_ppq: t.loop_end_ppq,
+                loop_valid: t.flags & BF_LOOP_POINTS_VALID != 0,
+                playing: t.flags & BF_PLAYING != 0,
+                looping: t.flags & BF_LOOPING != 0,
+                time_samples: t.time_samples.wrapping_add(sub_start as u64),
+            });
+
+            let ins: [&[f32]; MAX_CH] = std::array::from_fn(|c| {
+                self.inputs
+                    .get(c)
+                    .map_or(&[][..], |v| &v[sub_start..sub_end])
+            });
+            let mut outs_iter = b
+                .channels
+                .iter_mut()
+                .take(n_out)
+                .map(|v| &mut v[sub_start..sub_end]);
+            let mut o: [&mut [f32]; MAX_CH] =
+                std::array::from_fn(|_| outs_iter.next().unwrap_or(&mut []));
+            let sub_ht = if sub_start == 0 { host_time } else { None };
+            if p.render(&ins[..n_in], &mut o[..n_out], sub_len, sub_ht)
+                .is_err()
+            {
+                return false;
+            }
+            sub_start = sub_end;
+        }
+        true
     }
 }
 

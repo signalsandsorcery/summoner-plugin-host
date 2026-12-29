@@ -92,6 +92,13 @@ impl OfflineSpec {
         }
     }
 
+    /// Sets `block_frames` rounded up to a multiple of 32 (minimum 32, clamped to [`RENDER_MAX_FRAMES`]).
+    pub fn with_rounded_block_frames(mut self, block_frames: u32) -> OfflineSpec {
+        self.block_frames =
+            summoner_proto::layout::round_max_frames(block_frames).min(RENDER_MAX_FRAMES);
+        self
+    }
+
     fn check(&self, sample_rate: f64) -> Result<Geometry, OfflineError> {
         let no = |why: String| Err(OfflineError::Invalid(why));
         if !(1..=MAX_SLOTS).contains(&self.plugins.len()) {

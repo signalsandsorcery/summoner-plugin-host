@@ -36,6 +36,8 @@ pub const FORMAT_VST3: u8 = 1;
 pub const FORMAT_AU: u8 = 2;
 /// The format byte of a built-in node's blob (one opaque body).
 pub const FORMAT_BUILTIN: u8 = 3;
+/// The format byte of a CLAP plugin's blob (one opaque stream body).
+pub const FORMAT_CLAP: u8 = 4;
 /// vst3 `present` bit 0: the component chunk (`IComponent::getState` returned `kResultTrue`).
 pub const PRESENT_COMPONENT: u8 = 1 << 0;
 /// vst3 `present` bit 1: the controller chunk (`IEditController::getState` returned `kResultTrue`).
@@ -45,7 +47,7 @@ pub const HEADER: usize = 12;
 /// An au chunk₀ is a binary plist (`kCFPropertyListBinaryFormat_v1_0`): refusal 8's magic.
 pub const BPLIST: &[u8; 8] = b"bplist00";
 
-/// The three formats of the state blob.
+/// The formats of the state blob.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Format {
@@ -55,6 +57,8 @@ pub enum Format {
     Au,
     /// A built-in node's state: one opaque body.
     Builtin,
+    /// A CLAP plugin's state: one opaque byte stream.
+    Clap,
 }
 
 impl Format {
@@ -64,15 +68,17 @@ impl Format {
             Format::Vst3 => FORMAT_VST3,
             Format::Au => FORMAT_AU,
             Format::Builtin => FORMAT_BUILTIN,
+            Format::Clap => FORMAT_CLAP,
         }
     }
 
-    /// The format's lowercase name (`vst3`, `au`, `builtin`).
+    /// The format's lowercase name (`vst3`, `au`, `builtin`, `clap`).
     pub fn name(self) -> &'static str {
         match self {
             Format::Vst3 => "vst3",
             Format::Au => "au",
             Format::Builtin => "builtin",
+            Format::Clap => "clap",
         }
     }
 }
@@ -154,6 +160,11 @@ pub enum Blob<'a> {
         /// The opaque body.
         body: &'a [u8],
     },
+    /// A CLAP plugin's blob.
+    Clap {
+        /// The opaque state stream bytes.
+        state: &'a [u8],
+    },
 }
 
 impl Blob<'_> {
@@ -163,6 +174,7 @@ impl Blob<'_> {
             Blob::Vst3 { .. } => Format::Vst3,
             Blob::Au { .. } => Format::Au,
             Blob::Builtin { .. } => Format::Builtin,
+            Blob::Clap { .. } => Format::Clap,
         }
     }
 
@@ -211,7 +223,7 @@ pub fn decode(b: &[u8]) -> Result<Blob<'_>, Refusal> {
     let (format, present, reserved) = (b[5], b[6], b[7]);
     let defined = match format {
         FORMAT_VST3 => PRESENT_COMPONENT | PRESENT_CONTROLLER,
-        FORMAT_AU | FORMAT_BUILTIN => 0,
+        FORMAT_AU | FORMAT_BUILTIN | FORMAT_CLAP => 0,
         f => return Err(Refusal::Format(f)),
     };
     if present & !defined != 0 {
@@ -261,6 +273,7 @@ pub fn decode(b: &[u8]) -> Result<Blob<'_>, Refusal> {
             }
             Blob::Au { plist: chunk0 }
         }
+        FORMAT_CLAP => Blob::Clap { state: chunk0 },
         _ => Blob::Builtin { body: chunk0 },
     })
 }
@@ -301,6 +314,7 @@ pub fn encode(x: &Blob<'_>) -> Result<Vec<u8>, Refusal> {
             (FORMAT_AU, 0, plist, None)
         }
         Blob::Builtin { body } => (FORMAT_BUILTIN, 0, body, None),
+        Blob::Clap { state } => (FORMAT_CLAP, 0, state, None),
     };
     let total = HEADER as u64 + c0.len() as u64 + c1.map_or(0, |c| 4 + c.len() as u64);
     if total > MAX_BLOB as u64 {
@@ -423,6 +437,10 @@ mod tests {
             builtin(b""),
             builtin(b"CRASH"),
             encode(&Blob::Au { plist: b"bplist00" }).unwrap(),
+            encode(&Blob::Clap {
+                state: b"clap-state-v1",
+            })
+            .unwrap(),
         ];
         for b in cases {
             let x = decode(&b).unwrap();
@@ -446,7 +464,7 @@ mod tests {
         assert_eq!(decode(&with(0, b'X')), Err(Refusal::Magic));
         assert_eq!(decode(&with(4, 2)), Err(Refusal::Version(2)));
         assert_eq!(decode(&with(5, 0)), Err(Refusal::Format(0)));
-        assert_eq!(decode(&with(5, 4)), Err(Refusal::Format(4)));
+        assert_eq!(decode(&with(5, 5)), Err(Refusal::Format(5)));
         assert_eq!(decode(&with(6, 7)), Err(Refusal::Present(7)));
         let mut au = builtin(b"x");
         au[6] = 1;

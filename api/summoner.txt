@@ -533,12 +533,14 @@ pub fn summoner::offline::OfflinePass::prepare(config: summoner::supervisor::Con
 pub fn summoner::offline::OfflinePass::render_block(&mut self, block: &summoner_rt::render::RenderBlock<'_>) -> core::result::Result<summoner_rt::render::BlockOutcome, summoner::offline::OfflineError>
 pub fn summoner::offline::OfflinePass::rendered(&self) -> usize
 pub fn summoner::offline::OfflineSpec::new(plugins: alloc::vec::Vec<summoner_proto::plugin::PluginRef>, frames: usize) -> summoner::offline::OfflineSpec
+pub fn summoner::offline::OfflineSpec::with_rounded_block_frames(self, block_frames: u32) -> summoner::offline::OfflineSpec
 pub fn summoner::supervisor::Bridge::counters(&self) -> &alloc::rcs::arc::Arc<summoner::supervisor::ControlCounters>
 pub fn summoner::supervisor::Bridge::send(&self, c: summoner::supervisor::Command) -> core::result::Result<(), summoner::supervisor::Busy>
 pub fn summoner::supervisor::Bridge::send_corr(&self, c: summoner::supervisor::Command, corr: core::option::Option<alloc::string::String>) -> core::result::Result<(), summoner::supervisor::Busy>
 pub fn summoner::supervisor::Bridge::shutdown(self)
 pub fn summoner::supervisor::Bridge::start(cfg: summoner::supervisor::Config, events: std::sync::mpsc::SyncSender<summoner::supervisor::Event>) -> core::io::error::Result<summoner::supervisor::Bridge>
 pub fn summoner::supervisor::ChainSpec::new(geometry: summoner_proto::layout::Geometry, role: summoner_proto::codec::Role, slots: alloc::vec::Vec<core::option::Option<summoner_proto::plugin::PluginRef>>) -> summoner::supervisor::ChainSpec
+pub fn summoner::supervisor::ChainSpec::with_rounded_frames(self) -> summoner::supervisor::ChainSpec
 pub fn summoner::supervisor::ChildState::code(self) -> u32
 pub fn summoner::supervisor::Command::save_burst(token: u64, remark: alloc::vec::Vec<(u64, u32)>) -> summoner::supervisor::Command
 pub fn summoner::supervisor::Config::new(program: std::path::PathBuf, sample_rate: f64, state_hasher: alloc::rcs::arc::Arc<dyn runecraft_contracts::digest::StateHasher>) -> summoner::supervisor::Config

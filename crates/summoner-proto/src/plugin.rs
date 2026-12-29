@@ -17,7 +17,7 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 use serde::{Deserialize, Serialize};
 
-use crate::codec::{ProtoError, check_au_codes, check_class_id};
+use crate::codec::{ProtoError, check_au_codes, check_clap_id, check_class_id};
 
 /// The protocol's rule for a bundle path: absolute under this OS's rule (`Path::is_absolute`: on unix
 /// exactly a leading `/`; on Windows a drive or `\\?\` path, never a drive-relative one). The text itself is the
@@ -63,6 +63,8 @@ pub enum PluginFormat {
     Vst3,
     /// An Audio Unit bundle (`.component`).
     Au,
+    /// A CLAP bundle or shared library (`.clap`).
+    Clap,
 }
 
 /// One plugin class to load: the bundle and the class in it.
@@ -119,6 +121,15 @@ enum RefKind {
         /// The display name (never used to find the entry).
         name: String,
     },
+    /// A CLAP plugin in a `.clap` bundle or shared library.
+    Clap {
+        /// The `.clap` bundle or library's absolute path.
+        path: String,
+        /// The CLAP descriptor identifier (`clap_plugin_descriptor_t.id`).
+        clap_id: String,
+        /// The display name (never used to find the descriptor).
+        name: String,
+    },
     /// A test double's configuration; only a host built for tests loads it.
     Fake {
         /// The test double's knobs.
@@ -166,6 +177,7 @@ pub static TEST_DOUBLE_MARKER: [u8; 34] = *b"summoner-proto feature test-double"
 enum RefFormat {
     Vst3,
     Au,
+    Clap,
     Fake,
 }
 
@@ -183,6 +195,8 @@ struct PluginRefUnchecked {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     au_codes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    clap_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fake: Option<serde_json::Map<String, serde_json::Value>>,
@@ -195,6 +209,7 @@ impl From<PluginRef> for PluginRefUnchecked {
             path: None,
             class_id: None,
             au_codes: None,
+            clap_id: None,
             name: None,
             fake: None,
         };
@@ -218,6 +233,17 @@ impl From<PluginRef> for PluginRefUnchecked {
                 format: RefFormat::Au,
                 path: Some(path),
                 au_codes: Some(au_codes),
+                name: Some(name),
+                ..none
+            },
+            RefKind::Clap {
+                path,
+                clap_id,
+                name,
+            } => PluginRefUnchecked {
+                format: RefFormat::Clap,
+                path: Some(path),
+                clap_id: Some(clap_id),
                 name: Some(name),
                 ..none
             },
@@ -273,7 +299,7 @@ const AU_CODE_NAMES: [&str; 3] = ["type", "subtype", "manufacturer"];
 /// assert_eq!(k, PluginKey::Au { codes: [0x6175_6d75, 0x4d6b_5237, 0x4d6b_7231] });
 /// assert_eq!(k.to_text(), "au:61756d75-4d6b5237-4d6b7231");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PluginKey {
     /// A VST3 class.
     Vst3 {
@@ -285,10 +311,16 @@ pub enum PluginKey {
         /// The type, subtype and manufacturer codes, in that order.
         codes: [u32; 3],
     },
+    /// A CLAP plugin descriptor.
+    Clap {
+        /// The CLAP descriptor identifier (`clap_plugin_descriptor_t.id`).
+        id: String,
+    },
 }
 
 const VST3_KEY_PREFIX: &str = "vst3:";
 const AU_KEY_PREFIX: &str = "au:";
+const CLAP_KEY_PREFIX: &str = "clap:";
 
 impl PluginKey {
     /// Reads a key's text: exactly `vst3:` and 32 lowercase hexadecimal digits (the class id's bytes in order, the
@@ -325,9 +357,17 @@ impl PluginKey {
                 return Err(key_bad("an Audio Unit key has more than three groups"));
             }
             Ok(PluginKey::Au { codes })
+        } else if let Some(rest) = text.strip_prefix(CLAP_KEY_PREFIX) {
+            if rest.is_empty() {
+                return Err(key_bad("nothing follows \"clap:\""));
+            }
+            check_clap_id(rest).map_err(|e| key_bad(proto(e)))?;
+            Ok(PluginKey::Clap {
+                id: rest.to_owned(),
+            })
         } else {
             Err(key_bad(
-                "a key starts with \"vst3:\" or \"au:\", in lowercase, with nothing before it",
+                "a key starts with \"vst3:\", \"au:\" or \"clap:\", in lowercase, with nothing before it",
             ))
         }
     }
@@ -345,6 +385,7 @@ impl PluginKey {
                 text
             }
             PluginKey::Au { codes: [t, s, m] } => format!("{AU_KEY_PREFIX}{t:08x}-{s:08x}-{m:08x}"),
+            PluginKey::Clap { id } => format!("{CLAP_KEY_PREFIX}{id}"),
         }
     }
 }
@@ -438,16 +479,16 @@ impl TryFrom<PluginRefUnchecked> for PluginRef {
     type Error = String;
     fn try_from(u: PluginRefUnchecked) -> Result<PluginRef, String> {
         let r = match u.format {
-            RefFormat::Vst3 | RefFormat::Au => {
+            RefFormat::Vst3 | RefFormat::Au | RefFormat::Clap => {
                 if u.fake.is_some() {
-                    return Err(bad("fake on a vst3 or au ref"));
+                    return Err(bad("fake on a vst3, au or clap ref"));
                 }
                 let (Some(path), Some(name)) = (u.path, u.name) else {
                     return Err(bad("path and name are required"));
                 };
                 if u.format == RefFormat::Vst3 {
-                    if u.au_codes.is_some() {
-                        return Err(bad("auCodes on a vst3 ref"));
+                    if u.au_codes.is_some() || u.clap_id.is_some() {
+                        return Err(bad("auCodes or clapId on a vst3 ref"));
                     }
                     let Some(class_id) = u.class_id else {
                         return Err(bad("classId is required"));
@@ -459,9 +500,9 @@ impl TryFrom<PluginRefUnchecked> for PluginRef {
                         class_id,
                         name,
                     }
-                } else {
-                    if u.class_id.is_some() {
-                        return Err(bad("classId on an au ref"));
+                } else if u.format == RefFormat::Au {
+                    if u.class_id.is_some() || u.clap_id.is_some() {
+                        return Err(bad("classId or clapId on an au ref"));
                     }
                     let Some(au_codes) = u.au_codes else {
                         return Err(bad("auCodes is required"));
@@ -476,12 +517,27 @@ impl TryFrom<PluginRefUnchecked> for PluginRef {
                         au_codes,
                         name,
                     }
+                } else {
+                    if u.class_id.is_some() || u.au_codes.is_some() {
+                        return Err(bad("classId or auCodes on a clap ref"));
+                    }
+                    let Some(clap_id) = u.clap_id else {
+                        return Err(bad("clapId is required"));
+                    };
+                    check_path(&path, ".clap")?;
+                    check_clap_id(&clap_id).map_err(|e| bad(proto(e)))?;
+                    RefKind::Clap {
+                        path,
+                        clap_id,
+                        name,
+                    }
                 }
             }
             RefFormat::Fake => {
                 if u.path.is_some()
                     || u.class_id.is_some()
                     || u.au_codes.is_some()
+                    || u.clap_id.is_some()
                     || u.name.is_some()
                 {
                     return Err(bad("a fake ref carries only fake"));
@@ -552,6 +608,7 @@ impl PluginRef {
             path: Some(path),
             class_id: Some(class_id.into()),
             au_codes: None,
+            clap_id: None,
             name: Some(name.into()),
             fake: None,
         })
@@ -579,6 +636,34 @@ impl PluginRef {
             path: Some(path),
             class_id: None,
             au_codes: Some(au_codes.into()),
+            clap_id: None,
+            name: Some(name.into()),
+            fake: None,
+        })
+        .map_err(ProtoError::BadMeta)
+    }
+
+    /// A CLAP plugin to load: `path` an absolute `.clap` bundle or library path (Unicode), `clap_id` 1..=256 printable
+    /// non-whitespace ASCII bytes, `name` for display. Refused on any check a decoded ref fails.
+    pub fn clap(
+        path: impl AsRef<std::path::Path>,
+        clap_id: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Result<PluginRef, ProtoError> {
+        let path = bundle_text(path.as_ref())?.to_string();
+        if cfg!(mutant_ref_ctor_unchecked) {
+            return Ok(PluginRef(RefKind::Clap {
+                path,
+                clap_id: clap_id.into(),
+                name: name.into(),
+            }));
+        }
+        PluginRef::try_from(PluginRefUnchecked {
+            format: RefFormat::Clap,
+            path: Some(path),
+            class_id: None,
+            au_codes: None,
+            clap_id: Some(clap_id.into()),
             name: Some(name.into()),
             fake: None,
         })
@@ -588,7 +673,9 @@ impl PluginRef {
     /// The display name (`""` for a test double).
     pub fn name(&self) -> &str {
         match &self.0 {
-            RefKind::Vst3 { name, .. } | RefKind::Au { name, .. } => name,
+            RefKind::Vst3 { name, .. } | RefKind::Au { name, .. } | RefKind::Clap { name, .. } => {
+                name
+            }
             RefKind::Fake { .. } => "",
         }
     }
@@ -596,7 +683,9 @@ impl PluginRef {
     /// The bundle's path (`None` for a test double).
     pub fn path(&self) -> Option<&str> {
         match &self.0 {
-            RefKind::Vst3 { path, .. } | RefKind::Au { path, .. } => Some(path),
+            RefKind::Vst3 { path, .. } | RefKind::Au { path, .. } | RefKind::Clap { path, .. } => {
+                Some(path)
+            }
             RefKind::Fake { .. } => None,
         }
     }
@@ -617,6 +706,14 @@ impl PluginRef {
         }
     }
 
+    /// A CLAP ref's plugin descriptor id (`None` for another format).
+    pub fn clap_id(&self) -> Option<&str> {
+        match &self.0 {
+            RefKind::Clap { clap_id, .. } => Some(clap_id),
+            _ => None,
+        }
+    }
+
     /// Whether this is a test double's ref.
     pub fn is_fake(&self) -> bool {
         matches!(self.0, RefKind::Fake { .. })
@@ -632,6 +729,7 @@ impl PluginRef {
         match self.0 {
             RefKind::Vst3 { .. } => Some(PluginFormat::Vst3),
             RefKind::Au { .. } => Some(PluginFormat::Au),
+            RefKind::Clap { .. } => Some(PluginFormat::Clap),
             RefKind::Fake { .. } => None,
         }
     }
@@ -647,6 +745,7 @@ impl PluginRef {
             path: None,
             class_id: None,
             au_codes: None,
+            clap_id: None,
             name: None,
             fake: Some(knobs),
         })
@@ -700,6 +799,8 @@ pub enum ScanClass {
     Vst3(Vst3Class),
     /// An Audio Unit bundle entry.
     Au(AuClass),
+    /// A CLAP plugin descriptor.
+    Clap(ClapClass),
 }
 
 /// A VST3 class's facts.
@@ -761,6 +862,34 @@ pub struct AuClass {
     pub refused: Option<String>,
 }
 
+/// A CLAP plugin descriptor's facts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ClapClass {
+    /// The `.clap` bundle or library's absolute path.
+    pub path: String,
+    /// The bundle's modification time, ms since 1970 (0 when unknown).
+    pub bundle_mtime_ms: i64,
+    /// The CLAP descriptor identifier (`clap_plugin_descriptor_t.id`).
+    pub clap_id: String,
+    /// The plugin's display name (`clap_plugin_descriptor_t.name`).
+    pub name: String,
+    /// The vendor string (`clap_plugin_descriptor_t.vendor`).
+    pub vendor: String,
+    /// The version string (`clap_plugin_descriptor_t.version`).
+    pub version: String,
+    /// The description string (`clap_plugin_descriptor_t.description`).
+    pub description: String,
+    /// The descriptor's feature tags (`clap_plugin_descriptor_t.features`).
+    pub features: Vec<String>,
+    /// Whether the plugin instance was created during discovery.
+    pub instantiated: Option<bool>,
+    /// Main input audio port channels, when queried.
+    pub inputs: Option<u32>,
+    /// Main output audio port channels, when queried.
+    pub outputs: Option<u32>,
+}
+
 impl ScanClass {
     /// The bundle's path as a path.
     pub fn bundle_path(&self) -> &std::path::Path {
@@ -772,6 +901,7 @@ impl ScanClass {
         match self {
             ScanClass::Vst3(v) => &v.path,
             ScanClass::Au(a) => &a.path,
+            ScanClass::Clap(c) => &c.path,
         }
     }
 
@@ -780,14 +910,23 @@ impl ScanClass {
         match self {
             ScanClass::Vst3(v) => &v.name,
             ScanClass::Au(a) => &a.component_name,
+            ScanClass::Clap(c) => &c.name,
         }
     }
 
-    /// An Audio Unit's codes (`None` for a VST3).
+    /// An Audio Unit's codes (`None` for other formats).
     pub fn au_codes(&self) -> Option<&str> {
         match self {
-            ScanClass::Vst3(_) => None,
             ScanClass::Au(a) => Some(&a.au_codes),
+            ScanClass::Vst3(_) | ScanClass::Clap(_) => None,
+        }
+    }
+
+    /// A CLAP plugin's descriptor id (`None` for other formats).
+    pub fn clap_id(&self) -> Option<&str> {
+        match self {
+            ScanClass::Clap(c) => Some(&c.clap_id),
+            ScanClass::Vst3(_) | ScanClass::Au(_) => None,
         }
     }
 }
@@ -807,11 +946,17 @@ struct ScanClassUnchecked {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     class_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    clap_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     categories: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    features: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vendor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -850,9 +995,12 @@ impl From<ScanClass> for ScanClassUnchecked {
                 bundle_mtime_ms: v.bundle_mtime_ms,
                 source: v.source,
                 class_id: Some(v.class_id),
+                clap_id: None,
                 category: Some(v.category),
                 name: Some(v.name),
                 categories: Some(v.categories),
+                description: None,
+                features: None,
                 vendor: Some(v.vendor),
                 class_vendor: v.class_vendor,
                 version: Some(v.version),
@@ -873,9 +1021,12 @@ impl From<ScanClass> for ScanClassUnchecked {
                 bundle_mtime_ms: a.bundle_mtime_ms,
                 source: None,
                 class_id: None,
+                clap_id: None,
                 category: None,
                 name: None,
                 categories: None,
+                description: None,
+                features: None,
                 vendor: None,
                 class_vendor: None,
                 version: None,
@@ -888,6 +1039,32 @@ impl From<ScanClass> for ScanClassUnchecked {
                 inputs: a.inputs,
                 outputs: a.outputs,
                 refused: a.refused,
+                unknown: Default::default(),
+            },
+            ScanClass::Clap(c) => ScanClassUnchecked {
+                format: PluginFormat::Clap,
+                path: c.path,
+                bundle_mtime_ms: c.bundle_mtime_ms,
+                source: None,
+                class_id: None,
+                clap_id: Some(c.clap_id),
+                category: None,
+                name: Some(c.name),
+                categories: None,
+                description: Some(c.description),
+                features: Some(c.features),
+                vendor: Some(c.vendor),
+                class_vendor: None,
+                version: Some(c.version),
+                sdk_version: None,
+                instantiated: c.instantiated,
+                entry: None,
+                au_codes: None,
+                component_name: None,
+                au_version: None,
+                inputs: c.inputs,
+                outputs: c.outputs,
+                refused: None,
                 unknown: Default::default(),
             },
         }
@@ -945,8 +1122,11 @@ impl TryFrom<ScanClassUnchecked> for ScanClass {
                     || u.component_name.is_some()
                     || u.au_version.is_some()
                     || u.refused.is_some()
+                    || u.clap_id.is_some()
+                    || u.description.is_some()
+                    || u.features.is_some()
                 {
-                    return Err(bad("an Audio Unit field on a vst3 class"));
+                    return Err(bad("an Audio Unit or CLAP field on a vst3 class"));
                 }
                 let (
                     Some(class_id),
@@ -991,16 +1171,19 @@ impl TryFrom<ScanClassUnchecked> for ScanClass {
             PluginFormat::Au => {
                 if u.source.is_some()
                     || u.class_id.is_some()
+                    || u.clap_id.is_some()
                     || u.category.is_some()
                     || u.name.is_some()
                     || u.categories.is_some()
+                    || u.description.is_some()
+                    || u.features.is_some()
                     || u.vendor.is_some()
                     || u.class_vendor.is_some()
                     || u.version.is_some()
                     || u.sdk_version.is_some()
                     || u.instantiated.is_some()
                 {
-                    return Err(bad("a vst3 field on an au class"));
+                    return Err(bad("a vst3 or clap field on an au class"));
                 }
                 let (Some(au_codes), Some(component_name)) = (u.au_codes, u.component_name) else {
                     return Err(bad("auCodes and componentName are required"));
@@ -1019,6 +1202,56 @@ impl TryFrom<ScanClassUnchecked> for ScanClass {
                     inputs: u.inputs,
                     outputs: u.outputs,
                     refused: u.refused,
+                }))
+            }
+            PluginFormat::Clap => {
+                if u.source.is_some()
+                    || u.class_id.is_some()
+                    || u.category.is_some()
+                    || u.categories.is_some()
+                    || u.class_vendor.is_some()
+                    || u.sdk_version.is_some()
+                    || u.entry.is_some()
+                    || u.au_codes.is_some()
+                    || u.component_name.is_some()
+                    || u.au_version.is_some()
+                    || u.refused.is_some()
+                {
+                    return Err(bad("a vst3 or au field on a clap class"));
+                }
+                let (
+                    Some(clap_id),
+                    Some(name),
+                    Some(vendor),
+                    Some(version),
+                    Some(description),
+                    Some(features),
+                ) = (
+                    u.clap_id,
+                    u.name,
+                    u.vendor,
+                    u.version,
+                    u.description,
+                    u.features,
+                )
+                else {
+                    return Err(bad(
+                        "clapId, name, vendor, version, description and features are required",
+                    ));
+                };
+                check_clap_id(&clap_id).map_err(proto)?;
+                Ok(ScanClass::Clap(ClapClass {
+                    path: u.path,
+                    bundle_mtime_ms: u.bundle_mtime_ms,
+                    clap_id,
+                    name,
+                    vendor,
+                    version,
+                    description,
+                    features,
+                    instantiated: u.instantiated,
+                    inputs: u.inputs,
+                    outputs: u.outputs,
                 }))
             }
         }
@@ -1075,6 +1308,8 @@ mod tests {
             po(format!(r#"{{"format":"vst3","path":"/x/a.vst3","classId":"{CID}","name":"A"}}"#)),
             j(r#"{"format":"au","path":"/x/a.component","auCodes":"61756678-534c6761-5361534c","name":"A"}"#)
                 .to_string(),
+            j(r#"{"format":"clap","path":"/x/a.clap","clapId":"com.example.gain","name":"A"}"#)
+                .to_string(),
             r#"{"format":"fake","fake":{"gain":"0.5","name":"f","synth":1}}"#.to_string(),
         ] {
             let r = de(&s).unwrap();
@@ -1130,7 +1365,9 @@ mod tests {
             ("no name", j(r#"{"format":"au","path":"/x/a.component","auCodes":"61756678-534c6761-5361534c"}"#).into()),
             ("path on fake", j(r#"{"format":"fake","path":"/x/a.vst3","fake":{}}"#).into()),
             ("nested fake knob", r#"{"format":"fake","fake":{"a":[1]}}"#.into()),
-            ("other format", j(r#"{"format":"clap","path":"/x/a.clap","name":"A"}"#).into()),
+            ("no clap id", j(r#"{"format":"clap","path":"/x/a.clap","name":"A"}"#).into()),
+            ("space in clap id", j(r#"{"format":"clap","path":"/x/a.clap","clapId":"com.example bad","name":"A"}"#).into()),
+            ("other format", j(r#"{"format":"lv2","path":"/x/a.lv2","name":"A"}"#).into()),
             ("over the cap", po(format!(r#"{{"format":"vst3","path":"/x/{long}.vst3","classId":"{CID}","name":"A"}}"#))),
             ("a fake over its cap", format!(r#"{{"format":"fake","fake":{{"x":"{}"}}}}"#, "a".repeat(MAX_FAKE_REF_BYTES))),
         ] {
@@ -1417,10 +1654,13 @@ mod tests {
             PluginKey::Au {
                 codes: [u32::MAX, 1, 0x0a0b_0c0d],
             },
+            PluginKey::Clap {
+                id: "com.signalsandsorcery.lab.gain".into(),
+            },
         ];
-        for k in keys {
+        for k in &keys {
             let text = k.to_text();
-            assert_eq!(PluginKey::parse(&text), Ok(k), "{text}");
+            assert_eq!(PluginKey::parse(&text).as_ref(), Ok(k), "{text}");
         }
         assert_eq!(keys[0].to_text(), "vst3:5341534c4c4142010000005000000000");
         assert_eq!(keys[3].to_text(), "vst3:00112233445566778899aabbccddeeff");

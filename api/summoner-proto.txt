@@ -73,9 +73,13 @@
 #[non_exhaustive] pub struct summoner_proto::codec::form_b::FormBMeta
 #[non_exhaustive] pub struct summoner_proto::codec::form_b::ScannedB
 #[non_exhaustive] pub struct summoner_proto::plugin::AuClass
+#[non_exhaustive] pub struct summoner_proto::plugin::ClapClass
 #[non_exhaustive] pub struct summoner_proto::plugin::Vst3Class
 #[non_exhaustive] pub struct summoner_proto::state_blob::Checked
 #[non_exhaustive] pub variant summoner_proto::codec::ScanVerdict::Crashed {}
+#[repr(C)] pub struct summoner_proto::layout::ParamChange
+#[repr(C)] pub struct summoner_proto::layout::SysExPacket
+#[repr(u16)] pub enum summoner_proto::layout::NoteExpressionKind
 impl core::clone::Clone for summoner_proto::codec::Applied
 impl core::clone::Clone for summoner_proto::codec::AppliedKind
 impl core::clone::Clone for summoner_proto::codec::ChainLoad
@@ -146,8 +150,13 @@ impl core::clone::Clone for summoner_proto::layout::Field
 impl core::clone::Clone for summoner_proto::layout::Geometry
 impl core::clone::Clone for summoner_proto::layout::GeometryError
 impl core::clone::Clone for summoner_proto::layout::Kind
+impl core::clone::Clone for summoner_proto::layout::NoteExpression
+impl core::clone::Clone for summoner_proto::layout::NoteExpressionKind
+impl core::clone::Clone for summoner_proto::layout::ParamChange
 impl core::clone::Clone for summoner_proto::layout::Section
+impl core::clone::Clone for summoner_proto::layout::SysExPacket
 impl core::clone::Clone for summoner_proto::plugin::AuClass
+impl core::clone::Clone for summoner_proto::plugin::ClapClass
 impl core::clone::Clone for summoner_proto::plugin::FakeRef
 impl core::clone::Clone for summoner_proto::plugin::PluginFormat
 impl core::clone::Clone for summoner_proto::plugin::PluginKey
@@ -177,9 +186,12 @@ impl core::clone::TrivialClone for summoner_proto::codec::form_b::OverLimit
 impl core::clone::TrivialClone for summoner_proto::layout::Field
 impl core::clone::TrivialClone for summoner_proto::layout::Geometry
 impl core::clone::TrivialClone for summoner_proto::layout::Kind
+impl core::clone::TrivialClone for summoner_proto::layout::NoteExpression
+impl core::clone::TrivialClone for summoner_proto::layout::NoteExpressionKind
+impl core::clone::TrivialClone for summoner_proto::layout::ParamChange
 impl core::clone::TrivialClone for summoner_proto::layout::Section
+impl core::clone::TrivialClone for summoner_proto::layout::SysExPacket
 impl core::clone::TrivialClone for summoner_proto::plugin::PluginFormat
-impl core::clone::TrivialClone for summoner_proto::plugin::PluginKey
 impl core::clone::TrivialClone for summoner_proto::plugin::ScanSource
 impl core::clone::TrivialClone for summoner_proto::state_blob::Checked
 impl core::clone::TrivialClone for summoner_proto::state_blob::Format
@@ -224,7 +236,10 @@ impl core::cmp::Eq for summoner_proto::codec::form_b::ScannedMeta
 impl core::cmp::Eq for summoner_proto::layout::Geometry
 impl core::cmp::Eq for summoner_proto::layout::GeometryError
 impl core::cmp::Eq for summoner_proto::layout::Kind
+impl core::cmp::Eq for summoner_proto::layout::NoteExpressionKind
+impl core::cmp::Eq for summoner_proto::layout::SysExPacket
 impl core::cmp::Eq for summoner_proto::plugin::AuClass
+impl core::cmp::Eq for summoner_proto::plugin::ClapClass
 impl core::cmp::Eq for summoner_proto::plugin::FakeRef
 impl core::cmp::Eq for summoner_proto::plugin::PluginFormat
 impl core::cmp::Eq for summoner_proto::plugin::PluginKey
@@ -306,7 +321,12 @@ impl core::cmp::PartialEq for summoner_proto::codec::form_b::ScannedMeta
 impl core::cmp::PartialEq for summoner_proto::layout::Geometry
 impl core::cmp::PartialEq for summoner_proto::layout::GeometryError
 impl core::cmp::PartialEq for summoner_proto::layout::Kind
+impl core::cmp::PartialEq for summoner_proto::layout::NoteExpression
+impl core::cmp::PartialEq for summoner_proto::layout::NoteExpressionKind
+impl core::cmp::PartialEq for summoner_proto::layout::ParamChange
+impl core::cmp::PartialEq for summoner_proto::layout::SysExPacket
 impl core::cmp::PartialEq for summoner_proto::plugin::AuClass
+impl core::cmp::PartialEq for summoner_proto::plugin::ClapClass
 impl core::cmp::PartialEq for summoner_proto::plugin::FakeRef
 impl core::cmp::PartialEq for summoner_proto::plugin::PluginFormat
 impl core::cmp::PartialEq for summoner_proto::plugin::PluginKey
@@ -319,6 +339,8 @@ impl core::cmp::PartialEq for summoner_proto::state_blob::Format
 impl core::cmp::PartialEq for summoner_proto::state_blob::Refusal
 impl core::cmp::PartialOrd for summoner_proto::plugin::PluginFormat
 impl core::cmp::PartialOrd for summoner_proto::plugin::PluginKey
+impl core::convert::From<(u32, f32)> for summoner_proto::layout::ParamChange
+impl core::convert::From<(u32, f32, u32)> for summoner_proto::layout::ParamChange
 impl core::default::Default for summoner_proto::codec::Applied
 impl core::default::Default for summoner_proto::codec::ChainLoad
 impl core::default::Default for summoner_proto::codec::ChainLoaded
@@ -352,7 +374,12 @@ impl core::default::Default for summoner_proto::codec::StateMode
 impl core::default::Default for summoner_proto::codec::StateSet
 impl core::default::Default for summoner_proto::codec::WorkgroupAttach
 impl core::default::Default for summoner_proto::codec::WorkgroupAttached
+impl core::default::Default for summoner_proto::layout::NoteExpression
+impl core::default::Default for summoner_proto::layout::NoteExpressionKind
+impl core::default::Default for summoner_proto::layout::ParamChange
+impl core::default::Default for summoner_proto::layout::SysExPacket
 impl core::default::Default for summoner_proto::plugin::AuClass
+impl core::default::Default for summoner_proto::plugin::ClapClass
 impl core::default::Default for summoner_proto::plugin::Vst3Class
 impl core::error::Error for summoner_proto::codec::ProtoError
 impl core::error::Error for summoner_proto::codec::form_b::ScannedFault
@@ -428,8 +455,13 @@ impl core::fmt::Debug for summoner_proto::layout::Field
 impl core::fmt::Debug for summoner_proto::layout::Geometry
 impl core::fmt::Debug for summoner_proto::layout::GeometryError
 impl core::fmt::Debug for summoner_proto::layout::Kind
+impl core::fmt::Debug for summoner_proto::layout::NoteExpression
+impl core::fmt::Debug for summoner_proto::layout::NoteExpressionKind
+impl core::fmt::Debug for summoner_proto::layout::ParamChange
 impl core::fmt::Debug for summoner_proto::layout::Section
+impl core::fmt::Debug for summoner_proto::layout::SysExPacket
 impl core::fmt::Debug for summoner_proto::plugin::AuClass
+impl core::fmt::Debug for summoner_proto::plugin::ClapClass
 impl core::fmt::Debug for summoner_proto::plugin::FakeRef
 impl core::fmt::Debug for summoner_proto::plugin::PluginFormat
 impl core::fmt::Debug for summoner_proto::plugin::PluginKey
@@ -448,6 +480,7 @@ impl core::hash::Hash for summoner_proto::codec::OsCode
 impl core::hash::Hash for summoner_proto::codec::ScanFormat
 impl core::hash::Hash for summoner_proto::codec::TimeoutKind
 impl core::hash::Hash for summoner_proto::layout::Geometry
+impl core::hash::Hash for summoner_proto::layout::NoteExpressionKind
 impl core::hash::Hash for summoner_proto::plugin::PluginFormat
 impl core::hash::Hash for summoner_proto::plugin::PluginKey
 impl core::hash::Hash for summoner_proto::state_blob::Format
@@ -470,9 +503,12 @@ impl core::marker::Copy for summoner_proto::codec::form_b::OverLimit
 impl core::marker::Copy for summoner_proto::layout::Field
 impl core::marker::Copy for summoner_proto::layout::Geometry
 impl core::marker::Copy for summoner_proto::layout::Kind
+impl core::marker::Copy for summoner_proto::layout::NoteExpression
+impl core::marker::Copy for summoner_proto::layout::NoteExpressionKind
+impl core::marker::Copy for summoner_proto::layout::ParamChange
 impl core::marker::Copy for summoner_proto::layout::Section
+impl core::marker::Copy for summoner_proto::layout::SysExPacket
 impl core::marker::Copy for summoner_proto::plugin::PluginFormat
-impl core::marker::Copy for summoner_proto::plugin::PluginKey
 impl core::marker::Copy for summoner_proto::plugin::ScanSource
 impl core::marker::Copy for summoner_proto::state_blob::Checked
 impl core::marker::Copy for summoner_proto::state_blob::Format
@@ -548,8 +584,13 @@ impl core::marker::Send for summoner_proto::layout::Field
 impl core::marker::Send for summoner_proto::layout::Geometry
 impl core::marker::Send for summoner_proto::layout::GeometryError
 impl core::marker::Send for summoner_proto::layout::Kind
+impl core::marker::Send for summoner_proto::layout::NoteExpression
+impl core::marker::Send for summoner_proto::layout::NoteExpressionKind
+impl core::marker::Send for summoner_proto::layout::ParamChange
 impl core::marker::Send for summoner_proto::layout::Section
+impl core::marker::Send for summoner_proto::layout::SysExPacket
 impl core::marker::Send for summoner_proto::plugin::AuClass
+impl core::marker::Send for summoner_proto::plugin::ClapClass
 impl core::marker::Send for summoner_proto::plugin::FakeRef
 impl core::marker::Send for summoner_proto::plugin::PluginFormat
 impl core::marker::Send for summoner_proto::plugin::PluginKey
@@ -631,8 +672,13 @@ impl core::marker::Sync for summoner_proto::layout::Field
 impl core::marker::Sync for summoner_proto::layout::Geometry
 impl core::marker::Sync for summoner_proto::layout::GeometryError
 impl core::marker::Sync for summoner_proto::layout::Kind
+impl core::marker::Sync for summoner_proto::layout::NoteExpression
+impl core::marker::Sync for summoner_proto::layout::NoteExpressionKind
+impl core::marker::Sync for summoner_proto::layout::ParamChange
 impl core::marker::Sync for summoner_proto::layout::Section
+impl core::marker::Sync for summoner_proto::layout::SysExPacket
 impl core::marker::Sync for summoner_proto::plugin::AuClass
+impl core::marker::Sync for summoner_proto::plugin::ClapClass
 impl core::marker::Sync for summoner_proto::plugin::FakeRef
 impl core::marker::Sync for summoner_proto::plugin::PluginFormat
 impl core::marker::Sync for summoner_proto::plugin::PluginKey
@@ -696,13 +742,22 @@ impl serde_core::ser::Serialize for summoner_proto::plugin::PluginFormat
 impl serde_core::ser::Serialize for summoner_proto::plugin::PluginRef
 impl serde_core::ser::Serialize for summoner_proto::plugin::ScanClass
 impl serde_core::ser::Serialize for summoner_proto::plugin::ScanSource
+impl<'a> core::clone::Clone for summoner_proto::layout::SysExEvent<'a>
 impl<'a> core::clone::Clone for summoner_proto::state_blob::Blob<'a>
+impl<'a> core::clone::TrivialClone for summoner_proto::layout::SysExEvent<'a>
 impl<'a> core::clone::TrivialClone for summoner_proto::state_blob::Blob<'a>
+impl<'a> core::cmp::Eq for summoner_proto::layout::SysExEvent<'a>
 impl<'a> core::cmp::Eq for summoner_proto::state_blob::Blob<'a>
+impl<'a> core::cmp::PartialEq for summoner_proto::layout::SysExEvent<'a>
 impl<'a> core::cmp::PartialEq for summoner_proto::state_blob::Blob<'a>
+impl<'a> core::default::Default for summoner_proto::layout::SysExEvent<'a>
+impl<'a> core::fmt::Debug for summoner_proto::layout::SysExEvent<'a>
 impl<'a> core::fmt::Debug for summoner_proto::state_blob::Blob<'a>
+impl<'a> core::marker::Copy for summoner_proto::layout::SysExEvent<'a>
 impl<'a> core::marker::Copy for summoner_proto::state_blob::Blob<'a>
+impl<'a> core::marker::Send for summoner_proto::layout::SysExEvent<'a>
 impl<'a> core::marker::Send for summoner_proto::state_blob::Blob<'a>
+impl<'a> core::marker::Sync for summoner_proto::layout::SysExEvent<'a>
 impl<'a> core::marker::Sync for summoner_proto::state_blob::Blob<'a>
 impl<'de, D> serde_core::de::Deserialize<'de> for summoner_proto::codec::ScanVerdict<D> where D: serde_core::de::Deserialize<'de>
 impl<'de> serde_core::de::Deserialize<'de> for summoner_proto::codec::Applied where summoner_proto::codec::Applied: core::default::Default
@@ -765,6 +820,18 @@ impl<D: core::fmt::Debug> core::fmt::Debug for summoner_proto::codec::ScanVerdic
 impl<D> core::marker::Send for summoner_proto::codec::ScanVerdict<D> where alloc::vec::Vec<D>: core::marker::Send
 impl<D> core::marker::Sync for summoner_proto::codec::ScanVerdict<D> where alloc::vec::Vec<D>: core::marker::Sync
 impl<D> serde_core::ser::Serialize for summoner_proto::codec::ScanVerdict<D> where D: serde_core::ser::Serialize
+pub const fn summoner_proto::layout::Geometry::with_rounded_frames(self) -> summoner_proto::layout::Geometry
+pub const fn summoner_proto::layout::NoteExpression::new(offset: u32, kind: summoner_proto::layout::NoteExpressionKind, channel: u8, key: u8, value: f64) -> summoner_proto::layout::NoteExpression
+pub const fn summoner_proto::layout::NoteExpression::with_note_id(offset: u32, kind: summoner_proto::layout::NoteExpressionKind, channel: u8, key: u8, note_id: i32, value: f64) -> summoner_proto::layout::NoteExpression
+pub const fn summoner_proto::layout::NoteExpressionKind::code(self) -> u16
+pub const fn summoner_proto::layout::NoteExpressionKind::from_code(code: u16) -> core::option::Option<summoner_proto::layout::NoteExpressionKind>
+pub const fn summoner_proto::layout::ParamChange::at(id: u32, value: f32, offset: u32) -> summoner_proto::layout::ParamChange
+pub const fn summoner_proto::layout::ParamChange::for_slot(slot: u8, index: u32, value: f32, offset: u32) -> summoner_proto::layout::ParamChange
+pub const fn summoner_proto::layout::ParamChange::index(self) -> u32
+pub const fn summoner_proto::layout::ParamChange::new(id: u32, value: f32) -> summoner_proto::layout::ParamChange
+pub const fn summoner_proto::layout::ParamChange::slot(self) -> usize
+pub const fn summoner_proto::layout::SysExEvent::new(offset: u32, data: &'a [u8]) -> summoner_proto::layout::SysExEvent<'a>
+pub const fn summoner_proto::layout::round_max_frames(frames: u32) -> u32
 pub const summoner_proto::codec::AU_CODES_LEN: usize = 26
 pub const summoner_proto::codec::CLASS_ID_DIGITS: usize = 32
 pub const summoner_proto::codec::CORR_KEY_BYTES: usize = _
@@ -775,6 +842,7 @@ pub const summoner_proto::codec::FF_REPLY: u16 = _
 pub const summoner_proto::codec::HAND_TURNS_PROTOCOL: u32 = _
 pub const summoner_proto::codec::KINDS: &[(&str, u16)] = _
 pub const summoner_proto::codec::MAX_BLOB: usize = _
+pub const summoner_proto::codec::MAX_CLAP_ID_BYTES: usize = 256
 pub const summoner_proto::codec::MAX_DESCRIPTION_LINE: usize = MAX_META
 pub const summoner_proto::codec::MAX_FRAME_FDS: u32 = 2
 pub const summoner_proto::codec::MAX_LOG_SET_EXPIRES_MS: u64 = 86_400_000
@@ -863,6 +931,8 @@ pub const summoner_proto::layout::HEADER_FIELDS: &[summoner_proto::layout::Field
 pub const summoner_proto::layout::HEADER_LINE: usize = 0
 pub const summoner_proto::layout::HIST_BUCKETS: usize = 16
 pub const summoner_proto::layout::H_ABI: usize = 4
+pub const summoner_proto::layout::H_AUX_IN_CH: usize = 92
+pub const summoner_proto::layout::H_AUX_IN_OFF: usize = 96
 pub const summoner_proto::layout::H_CHAIN_KEY: usize = 16
 pub const summoner_proto::layout::H_CH_IN: usize = 44
 pub const summoner_proto::layout::H_CH_OUT: usize = 48
@@ -874,24 +944,32 @@ pub const summoner_proto::layout::H_MAX_FRAMES: usize = 40
 pub const summoner_proto::layout::H_MAX_MIDI: usize = 52
 pub const summoner_proto::layout::H_MAX_PARAMS: usize = 56
 pub const summoner_proto::layout::H_MIDI_OFF: usize = 84
+pub const summoner_proto::layout::H_NOTE_EXPR_OFF: usize = 100
 pub const summoner_proto::layout::H_OUT_OFF: usize = 80
 pub const summoner_proto::layout::H_PARAM_OFF: usize = 88
 pub const summoner_proto::layout::H_REGION_BYTES: usize = 8
-pub const summoner_proto::layout::H_RESERVED: usize = 92
+pub const summoner_proto::layout::H_RESERVED: usize = 108
 pub const summoner_proto::layout::H_SAMPLE_RATE: usize = 32
 pub const summoner_proto::layout::H_SLOT_BYTES: usize = 64
 pub const summoner_proto::layout::H_SLOT_OFF0: usize = 68
 pub const summoner_proto::layout::H_SLOT_OFF1: usize = 72
+pub const summoner_proto::layout::H_SYSEX_OFF: usize = 104
 pub const summoner_proto::layout::H_TAP_SLOT: usize = 60
 pub const summoner_proto::layout::LINE: usize = 128
 pub const summoner_proto::layout::MAGIC: u32 = 0x4353_4153
-pub const summoner_proto::layout::MAX_CHANNELS: u32 = 8
+pub const summoner_proto::layout::MAX_CHANNELS: u32 = 16
+pub const summoner_proto::layout::MAX_DRY_LATENCY: usize = 384_000
 pub const summoner_proto::layout::MAX_FRAMES: u32 = 8192
 pub const summoner_proto::layout::MAX_MIDI: u32 = 1024
-pub const summoner_proto::layout::MAX_PARAMS: u32 = 64
+pub const summoner_proto::layout::MAX_NOTE_EXPRESSIONS: u32 = 256
+pub const summoner_proto::layout::MAX_PARAMS: u32 = 256
 pub const summoner_proto::layout::MAX_SLOTS: usize = 32
+pub const summoner_proto::layout::MAX_SYSEX: u32 = 16
+pub const summoner_proto::layout::MAX_SYSEX_BYTES: usize = 256
 pub const summoner_proto::layout::MIDI_FIELDS: &[summoner_proto::layout::Field] = _
 pub const summoner_proto::layout::MIDI_RECORD: usize = 24
+pub const summoner_proto::layout::NOTE_EXPR_FIELDS: &[summoner_proto::layout::Field] = _
+pub const summoner_proto::layout::NOTE_EXPR_RECORD: usize = 24
 pub const summoner_proto::layout::NO_TAP: u32 = u32::MAX
 pub const summoner_proto::layout::OP_EDITOR: u32 = 5
 pub const summoner_proto::layout::OP_GET_STATE: u32 = 4
@@ -901,7 +979,7 @@ pub const summoner_proto::layout::OP_PREPARE: u32 = 2
 pub const summoner_proto::layout::OP_SET_STATE: u32 = 3
 pub const summoner_proto::layout::OP_UNLOAD: u32 = 6
 pub const summoner_proto::layout::PARAM_FIELDS: &[summoner_proto::layout::Field] = _
-pub const summoner_proto::layout::PARAM_RECORD: usize = 8
+pub const summoner_proto::layout::PARAM_RECORD: usize = 12
 pub const summoner_proto::layout::PLANES: usize = 256
 pub const summoner_proto::layout::P_CHAIN_KEY: usize = 1032
 pub const summoner_proto::layout::P_COUNTERS: usize = 1152
@@ -933,6 +1011,8 @@ pub const summoner_proto::layout::ST_BYPASSED: u32 = _
 pub const summoner_proto::layout::ST_PROCESSED: u32 = _
 pub const summoner_proto::layout::ST_SKIPPED: u32 = _
 pub const summoner_proto::layout::ST_THREW: u32 = _
+pub const summoner_proto::layout::SYSEX_FIELDS: &[summoner_proto::layout::Field] = _
+pub const summoner_proto::layout::SYSEX_RECORD: usize = _
 pub const summoner_proto::layout::S_BAR_START_PPQ: usize = 80
 pub const summoner_proto::layout::S_BLOCK_FLAGS: usize = 12
 pub const summoner_proto::layout::S_BLOCK_SEQ: usize = 0
@@ -941,11 +1021,13 @@ pub const summoner_proto::layout::S_FRAMES: usize = 8
 pub const summoner_proto::layout::S_LOOP_END_PPQ: usize = 72
 pub const summoner_proto::layout::S_LOOP_START_PPQ: usize = 64
 pub const summoner_proto::layout::S_MIDI_COUNT: usize = 16
+pub const summoner_proto::layout::S_NOTE_EXPR_COUNT: usize = 28
 pub const summoner_proto::layout::S_OUTPUT_HOST_TIME: usize = 88
 pub const summoner_proto::layout::S_PARAM_COUNT: usize = 20
 pub const summoner_proto::layout::S_PPQ: usize = 32
 pub const summoner_proto::layout::S_RESERVED0: usize = 28
-pub const summoner_proto::layout::S_RESERVED1: usize = 96
+pub const summoner_proto::layout::S_RESERVED1: usize = 100
+pub const summoner_proto::layout::S_SYSEX_COUNT: usize = 96
 pub const summoner_proto::layout::S_TIME_SAMPLES: usize = 56
 pub const summoner_proto::layout::S_TIME_SECONDS: usize = 48
 pub const summoner_proto::layout::S_TIME_SIG: usize = 24
@@ -962,6 +1044,7 @@ pub const summoner_proto::plugin::MAX_PLUGIN_REF_BYTES: usize = 4096
 pub const summoner_proto::state_blob::BPLIST: &[u8; 8] = b"bplist00"
 pub const summoner_proto::state_blob::FORMAT_AU: u8 = 2
 pub const summoner_proto::state_blob::FORMAT_BUILTIN: u8 = 3
+pub const summoner_proto::state_blob::FORMAT_CLAP: u8 = 4
 pub const summoner_proto::state_blob::FORMAT_VST3: u8 = 1
 pub const summoner_proto::state_blob::HEADER: usize = 12
 pub const summoner_proto::state_blob::MAGIC: [u8; 4] = _
@@ -980,6 +1063,7 @@ pub enum summoner_proto::layout::Kind
 pub enum summoner_proto::plugin::PluginKey
 pub field summoner_proto::codec::Applied::component: bool
 pub field summoner_proto::codec::Applied::controller: bool
+pub field summoner_proto::codec::ChainLoad::aux_in_channels: u32
 pub field summoner_proto::codec::ChainLoad::ch_in: u32
 pub field summoner_proto::codec::ChainLoad::ch_out: u32
 pub field summoner_proto::codec::ChainLoad::chain_key: u64
@@ -1238,16 +1322,31 @@ pub field summoner_proto::layout::Field::doc: &'static str
 pub field summoner_proto::layout::Field::kind: summoner_proto::layout::Kind
 pub field summoner_proto::layout::Field::name: &'static str
 pub field summoner_proto::layout::Field::offset: usize
+pub field summoner_proto::layout::Geometry::aux_in_channels: u32
 pub field summoner_proto::layout::Geometry::ch_in: u32
 pub field summoner_proto::layout::Geometry::ch_out: u32
 pub field summoner_proto::layout::Geometry::max_frames: u32
 pub field summoner_proto::layout::Geometry::max_midi: u32
 pub field summoner_proto::layout::Geometry::max_params: u32
 pub field summoner_proto::layout::Geometry::tap_slot: u32
+pub field summoner_proto::layout::NoteExpression::channel: u8
+pub field summoner_proto::layout::NoteExpression::key: u8
+pub field summoner_proto::layout::NoteExpression::kind: summoner_proto::layout::NoteExpressionKind
+pub field summoner_proto::layout::NoteExpression::note_id: i32
+pub field summoner_proto::layout::NoteExpression::offset: u32
+pub field summoner_proto::layout::NoteExpression::value: f64
+pub field summoner_proto::layout::ParamChange::id: u32
+pub field summoner_proto::layout::ParamChange::offset: u32
+pub field summoner_proto::layout::ParamChange::value: f32
 pub field summoner_proto::layout::Section::doc: &'static str
 pub field summoner_proto::layout::Section::fields: &'static [summoner_proto::layout::Field]
 pub field summoner_proto::layout::Section::size: usize
 pub field summoner_proto::layout::Section::tag: &'static str
+pub field summoner_proto::layout::SysExEvent::data: &'a [u8]
+pub field summoner_proto::layout::SysExEvent::offset: u32
+pub field summoner_proto::layout::SysExPacket::data: [u8; 256]
+pub field summoner_proto::layout::SysExPacket::len: u16
+pub field summoner_proto::layout::SysExPacket::offset: u32
 pub field summoner_proto::plugin::AuClass::au_codes: alloc::string::String
 pub field summoner_proto::plugin::AuClass::au_version: core::option::Option<u32>
 pub field summoner_proto::plugin::AuClass::bundle_mtime_ms: i64
@@ -1257,7 +1356,19 @@ pub field summoner_proto::plugin::AuClass::inputs: core::option::Option<u32>
 pub field summoner_proto::plugin::AuClass::outputs: core::option::Option<u32>
 pub field summoner_proto::plugin::AuClass::path: alloc::string::String
 pub field summoner_proto::plugin::AuClass::refused: core::option::Option<alloc::string::String>
+pub field summoner_proto::plugin::ClapClass::bundle_mtime_ms: i64
+pub field summoner_proto::plugin::ClapClass::clap_id: alloc::string::String
+pub field summoner_proto::plugin::ClapClass::description: alloc::string::String
+pub field summoner_proto::plugin::ClapClass::features: alloc::vec::Vec<alloc::string::String>
+pub field summoner_proto::plugin::ClapClass::inputs: core::option::Option<u32>
+pub field summoner_proto::plugin::ClapClass::instantiated: core::option::Option<bool>
+pub field summoner_proto::plugin::ClapClass::name: alloc::string::String
+pub field summoner_proto::plugin::ClapClass::outputs: core::option::Option<u32>
+pub field summoner_proto::plugin::ClapClass::path: alloc::string::String
+pub field summoner_proto::plugin::ClapClass::vendor: alloc::string::String
+pub field summoner_proto::plugin::ClapClass::version: alloc::string::String
 pub field summoner_proto::plugin::PluginKey::Au::codes: [u32; 3]
+pub field summoner_proto::plugin::PluginKey::Clap::id: alloc::string::String
 pub field summoner_proto::plugin::PluginKey::Vst3::class_id: [u8; 16]
 pub field summoner_proto::plugin::Vst3Class::bundle_mtime_ms: i64
 pub field summoner_proto::plugin::Vst3Class::categories: alloc::vec::Vec<alloc::string::String>
@@ -1275,6 +1386,7 @@ pub field summoner_proto::plugin::Vst3Class::vendor: alloc::string::String
 pub field summoner_proto::plugin::Vst3Class::version: alloc::string::String
 pub field summoner_proto::state_blob::Blob::Au::plist: &'a [u8]
 pub field summoner_proto::state_blob::Blob::Builtin::body: &'a [u8]
+pub field summoner_proto::state_blob::Blob::Clap::state: &'a [u8]
 pub field summoner_proto::state_blob::Blob::Vst3::component: core::option::Option<&'a [u8]>
 pub field summoner_proto::state_blob::Blob::Vst3::controller: core::option::Option<&'a [u8]>
 pub field summoner_proto::state_blob::Checked::both_absent: bool
@@ -1323,6 +1435,8 @@ pub fn summoner_proto::codec::ParamSetReply::new(chain_key: u64, slot: u32, plug
 pub fn summoner_proto::codec::PluginRef::au(path: impl core::convert::AsRef<std::path::Path>, au_codes: impl core::convert::Into<alloc::string::String>, name: impl core::convert::Into<alloc::string::String>) -> core::result::Result<summoner_proto::plugin::PluginRef, summoner_proto::codec::ProtoError>
 pub fn summoner_proto::codec::PluginRef::au_codes(&self) -> core::option::Option<&str>
 pub fn summoner_proto::codec::PluginRef::bundle_path(&self) -> core::option::Option<&std::path::Path>
+pub fn summoner_proto::codec::PluginRef::clap(path: impl core::convert::AsRef<std::path::Path>, clap_id: impl core::convert::Into<alloc::string::String>, name: impl core::convert::Into<alloc::string::String>) -> core::result::Result<summoner_proto::plugin::PluginRef, summoner_proto::codec::ProtoError>
+pub fn summoner_proto::codec::PluginRef::clap_id(&self) -> core::option::Option<&str>
 pub fn summoner_proto::codec::PluginRef::class_id(&self) -> core::option::Option<&str>
 pub fn summoner_proto::codec::PluginRef::fake_knob(&self, key: &str) -> core::option::Option<alloc::string::String>
 pub fn summoner_proto::codec::PluginRef::format(&self) -> core::option::Option<summoner_proto::plugin::PluginFormat>
@@ -1340,6 +1454,7 @@ pub fn summoner_proto::codec::Scan::offers_descriptions_blob(&self) -> bool
 pub fn summoner_proto::codec::Scan::path(&self) -> &str
 pub fn summoner_proto::codec::ScanClass::au_codes(&self) -> core::option::Option<&str>
 pub fn summoner_proto::codec::ScanClass::bundle_path(&self) -> &std::path::Path
+pub fn summoner_proto::codec::ScanClass::clap_id(&self) -> core::option::Option<&str>
 pub fn summoner_proto::codec::ScanClass::name(&self) -> &str
 pub fn summoner_proto::codec::ScanClass::path(&self) -> &str
 pub fn summoner_proto::codec::ScanVerdict::crash_name(&self) -> core::option::Option<&'static str>
@@ -1374,6 +1489,7 @@ pub fn summoner_proto::codec::answers_a_request(h: &summoner_proto::codec::Heade
 pub fn summoner_proto::codec::au_codes_string(kind: u32, sub: u32, manu: u32) -> alloc::string::String
 pub fn summoner_proto::codec::au_version_string(v: u32) -> alloc::string::String
 pub fn summoner_proto::codec::check_au_codes(codes: &str) -> core::result::Result<[u32; 3], summoner_proto::codec::ProtoError>
+pub fn summoner_proto::codec::check_clap_id(id: &str) -> core::result::Result<(), summoner_proto::codec::ProtoError>
 pub fn summoner_proto::codec::check_class_id(id: &str) -> core::result::Result<(), summoner_proto::codec::ProtoError>
 pub fn summoner_proto::codec::check_to_host(f: &summoner_proto::codec::Frame) -> core::result::Result<(), summoner_proto::codec::ProtoError>
 pub fn summoner_proto::codec::corr_of_meta(meta: &[u8]) -> summoner_proto::codec::CorrRead
@@ -1411,18 +1527,29 @@ pub fn summoner_proto::codec::parse_scanned_meta(meta: &[u8]) -> core::result::R
 pub fn summoner_proto::codec::slot_notices_clamped(v: &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
 pub fn summoner_proto::codec::with_corr(meta: &mut alloc::vec::Vec<u8>, corr: &str) -> core::result::Result<(), summoner_proto::codec::CorrRefused>
 pub fn summoner_proto::host_names::crash_log_name(pid: u32) -> alloc::string::String
+pub fn summoner_proto::layout::Geometry::aux_in_off(&self) -> usize
 pub fn summoner_proto::layout::Geometry::in_off(&self) -> usize
 pub fn summoner_proto::layout::Geometry::mapped_bytes(&self) -> usize
 pub fn summoner_proto::layout::Geometry::midi_off(&self) -> usize
+pub fn summoner_proto::layout::Geometry::note_expr_off(&self) -> usize
 pub fn summoner_proto::layout::Geometry::out_off(&self) -> usize
 pub fn summoner_proto::layout::Geometry::param_off(&self) -> usize
 pub fn summoner_proto::layout::Geometry::region_bytes(&self) -> usize
 pub fn summoner_proto::layout::Geometry::slot_bytes(&self) -> usize
 pub fn summoner_proto::layout::Geometry::slot_off(&self, k: usize) -> usize
 pub fn summoner_proto::layout::Geometry::stereo(max_frames: u32) -> summoner_proto::layout::Geometry
+pub fn summoner_proto::layout::Geometry::stereo_rounded(max_frames: u32) -> summoner_proto::layout::Geometry
+pub fn summoner_proto::layout::Geometry::sysex_off(&self) -> usize
 pub fn summoner_proto::layout::Geometry::validate(&self) -> core::result::Result<(), summoner_proto::layout::GeometryError>
 pub fn summoner_proto::layout::GeometryError::bound(&self) -> &'static str
 pub fn summoner_proto::layout::Kind::width(self) -> usize
+pub fn summoner_proto::layout::NoteExpression::from_words(w: [u32; 6]) -> core::option::Option<summoner_proto::layout::NoteExpression>
+pub fn summoner_proto::layout::NoteExpression::to_words(self) -> [u32; 6]
+pub fn summoner_proto::layout::ParamChange::from_words(words: [u32; 3]) -> summoner_proto::layout::ParamChange
+pub fn summoner_proto::layout::ParamChange::to_words(self) -> [u32; 3]
+pub fn summoner_proto::layout::SysExPacket::from_bytes(offset: u32, bytes: &[u8]) -> summoner_proto::layout::SysExPacket
+pub fn summoner_proto::layout::SysExPacket::payload(&self) -> &[u8]
+pub fn summoner_proto::layout::dry_latency_for_rate(sample_rate: f64) -> usize
 pub fn summoner_proto::layout::op_name(op: u32) -> &'static str
 pub fn summoner_proto::plugin::FakeRef::knobs(&self) -> &serde_json::map::Map<alloc::string::String, serde_json::value::Value>
 pub fn summoner_proto::plugin::PluginKey::parse(text: &str) -> core::result::Result<summoner_proto::plugin::PluginKey, alloc::string::String>
@@ -1430,6 +1557,8 @@ pub fn summoner_proto::plugin::PluginKey::to_text(&self) -> alloc::string::Strin
 pub fn summoner_proto::plugin::PluginRef::au(path: impl core::convert::AsRef<std::path::Path>, au_codes: impl core::convert::Into<alloc::string::String>, name: impl core::convert::Into<alloc::string::String>) -> core::result::Result<summoner_proto::plugin::PluginRef, summoner_proto::codec::ProtoError>
 pub fn summoner_proto::plugin::PluginRef::au_codes(&self) -> core::option::Option<&str>
 pub fn summoner_proto::plugin::PluginRef::bundle_path(&self) -> core::option::Option<&std::path::Path>
+pub fn summoner_proto::plugin::PluginRef::clap(path: impl core::convert::AsRef<std::path::Path>, clap_id: impl core::convert::Into<alloc::string::String>, name: impl core::convert::Into<alloc::string::String>) -> core::result::Result<summoner_proto::plugin::PluginRef, summoner_proto::codec::ProtoError>
+pub fn summoner_proto::plugin::PluginRef::clap_id(&self) -> core::option::Option<&str>
 pub fn summoner_proto::plugin::PluginRef::class_id(&self) -> core::option::Option<&str>
 pub fn summoner_proto::plugin::PluginRef::fake_knob(&self, key: &str) -> core::option::Option<alloc::string::String>
 pub fn summoner_proto::plugin::PluginRef::format(&self) -> core::option::Option<summoner_proto::plugin::PluginFormat>
@@ -1440,6 +1569,7 @@ pub fn summoner_proto::plugin::PluginRef::path(&self) -> core::option::Option<&s
 pub fn summoner_proto::plugin::PluginRef::vst3(path: impl core::convert::AsRef<std::path::Path>, class_id: impl core::convert::Into<alloc::string::String>, name: impl core::convert::Into<alloc::string::String>) -> core::result::Result<summoner_proto::plugin::PluginRef, summoner_proto::codec::ProtoError>
 pub fn summoner_proto::plugin::ScanClass::au_codes(&self) -> core::option::Option<&str>
 pub fn summoner_proto::plugin::ScanClass::bundle_path(&self) -> &std::path::Path
+pub fn summoner_proto::plugin::ScanClass::clap_id(&self) -> core::option::Option<&str>
 pub fn summoner_proto::plugin::ScanClass::name(&self) -> &str
 pub fn summoner_proto::plugin::ScanClass::path(&self) -> &str
 pub fn summoner_proto::plugin::au_code_bytes(codes: [u32; 3]) -> core::result::Result<(), alloc::string::String>
@@ -1476,7 +1606,9 @@ pub struct summoner_proto::codec::Scan {private fields}
 pub struct summoner_proto::layout::Field
 pub struct summoner_proto::layout::Geometry
 pub struct summoner_proto::layout::GeometryError(_);
+pub struct summoner_proto::layout::NoteExpression
 pub struct summoner_proto::layout::Section
+pub struct summoner_proto::layout::SysExEvent<'a>
 pub struct summoner_proto::plugin::FakeRef {private fields}
 pub struct summoner_proto::plugin::PluginRef(_);
 pub type summoner_proto::codec::ScanResult = summoner_proto::codec::ScanVerdict<summoner_proto::plugin::ScanClass>
@@ -1534,6 +1666,7 @@ pub variant summoner_proto::codec::OverLimit::Blob
 pub variant summoner_proto::codec::OverLimit::Count
 pub variant summoner_proto::codec::OverLimit::Line
 pub variant summoner_proto::codec::PluginFormat::Au
+pub variant summoner_proto::codec::PluginFormat::Clap
 pub variant summoner_proto::codec::PluginFormat::Vst3
 pub variant summoner_proto::codec::ProtoError::BadFlags {}
 pub variant summoner_proto::codec::ProtoError::BadId {}
@@ -1551,6 +1684,7 @@ pub variant summoner_proto::codec::RenderVerdict::WrongChain
 pub variant summoner_proto::codec::Role::Live
 pub variant summoner_proto::codec::Role::Render
 pub variant summoner_proto::codec::ScanClass::Au(summoner_proto::plugin::AuClass)
+pub variant summoner_proto::codec::ScanClass::Clap(summoner_proto::plugin::ClapClass)
 pub variant summoner_proto::codec::ScanClass::Vst3(summoner_proto::plugin::Vst3Class)
 pub variant summoner_proto::codec::ScanFailure::Arch
 pub variant summoner_proto::codec::ScanFailure::Instantiate
@@ -1562,6 +1696,7 @@ pub variant summoner_proto::codec::ScanFailure::ProtocolAfterScan
 pub variant summoner_proto::codec::ScanFailure::State
 pub variant summoner_proto::codec::ScanFailure::Ui
 pub variant summoner_proto::codec::ScanFormat::Au
+pub variant summoner_proto::codec::ScanFormat::Clap
 pub variant summoner_proto::codec::ScanFormat::Vst3
 pub variant summoner_proto::codec::ScanVerdict::Failed {}
 pub variant summoner_proto::codec::ScanVerdict::Ok {}
@@ -1635,19 +1770,31 @@ pub variant summoner_proto::layout::Kind::Reserved64
 pub variant summoner_proto::layout::Kind::U16
 pub variant summoner_proto::layout::Kind::U32
 pub variant summoner_proto::layout::Kind::U64
+pub variant summoner_proto::layout::NoteExpressionKind::Brightness = 5
+pub variant summoner_proto::layout::NoteExpressionKind::Expression = 4
+pub variant summoner_proto::layout::NoteExpressionKind::Pan = 1
+pub variant summoner_proto::layout::NoteExpressionKind::Pressure = 6
+pub variant summoner_proto::layout::NoteExpressionKind::Tuning = 2
+pub variant summoner_proto::layout::NoteExpressionKind::Vibrato = 3
+pub variant summoner_proto::layout::NoteExpressionKind::Volume = 0
 pub variant summoner_proto::plugin::PluginFormat::Au
+pub variant summoner_proto::plugin::PluginFormat::Clap
 pub variant summoner_proto::plugin::PluginFormat::Vst3
 pub variant summoner_proto::plugin::PluginKey::Au {}
+pub variant summoner_proto::plugin::PluginKey::Clap {}
 pub variant summoner_proto::plugin::PluginKey::Vst3 {}
 pub variant summoner_proto::plugin::ScanClass::Au(summoner_proto::plugin::AuClass)
+pub variant summoner_proto::plugin::ScanClass::Clap(summoner_proto::plugin::ClapClass)
 pub variant summoner_proto::plugin::ScanClass::Vst3(summoner_proto::plugin::Vst3Class)
 pub variant summoner_proto::plugin::ScanSource::Factory
 pub variant summoner_proto::plugin::ScanSource::Moduleinfo
 pub variant summoner_proto::state_blob::Blob::Au {}
 pub variant summoner_proto::state_blob::Blob::Builtin {}
+pub variant summoner_proto::state_blob::Blob::Clap {}
 pub variant summoner_proto::state_blob::Blob::Vst3 {}
 pub variant summoner_proto::state_blob::Format::Au
 pub variant summoner_proto::state_blob::Format::Builtin
+pub variant summoner_proto::state_blob::Format::Clap
 pub variant summoner_proto::state_blob::Format::Vst3
 pub variant summoner_proto::state_blob::Refusal::AbsentLength
 pub variant summoner_proto::state_blob::Refusal::Format(u8)

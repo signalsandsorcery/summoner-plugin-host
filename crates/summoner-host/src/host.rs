@@ -1334,6 +1334,7 @@ fn load(
         max_frames: m.max_frames,
         ch_in: m.ch_in,
         ch_out: m.ch_out,
+        aux_in_channels: m.aux_in_channels,
         max_midi: m.max_midi,
         max_params: m.max_params,
         tap_slot: m.tap_slot,
@@ -1405,6 +1406,7 @@ fn load(
         let ctx = slots::Context {
             ch_in: geo.ch_in,
             ch_out: geo.ch_out,
+            aux_in_channels: geo.aux_in_channels,
         };
         let plugin = match described.map(|d| (d.make)(ctx)) {
             Some(Ok(p)) => Some(p),
@@ -1629,7 +1631,7 @@ fn rebuild(sh: &Shared, key: u64, c: &ChainArc) {
     // Release the old processors before the new prepare (a VST3 one releases on drop): both clones of the cells.
     p.cells = None;
     *c.cells.lock().unwrap() = None;
-    let mf = c.geo.max_frames as usize;
+    let mf = summoner_proc::round_max_frames(c.geo.max_frames as usize);
     let nbuf = 2.max(c.geo.ch_in).max(c.geo.ch_out) as usize;
     let mut cells = Vec::with_capacity(c.slots.len());
     let mut lines = Vec::with_capacity(c.slots.len());
@@ -1904,6 +1906,7 @@ fn wanted<'a>(mode: codec::StateMode, blob: &'a [u8], k: StateKind) -> Result<Wa
             StateKind::Vst3,
         ) => Ok(Wanted::Chunks(component, controller)),
         (Blob::Au { plist }, StateKind::Au) => Ok(Wanted::Chunks(Some(plist), None)),
+        (Blob::Clap { state }, StateKind::Clap) => Ok(Wanted::Chunks(Some(state), None)),
         (b, k) => Err(format!(
             "a {} state blob for a {k:?} slot",
             b.format().name()
@@ -1956,6 +1959,9 @@ fn framed_state(p: &dyn Plugin, receipts: bool) -> Result<(Vec<u8>, Option<u64>)
         }),
         StateKind::Au => state_blob::encode(&Blob::Au {
             plist: c.first.as_deref().unwrap_or_default(),
+        }),
+        StateKind::Clap => state_blob::encode(&Blob::Clap {
+            state: c.first.as_deref().unwrap_or_default(),
         }),
         // A state kind a later slot names: this host has no frame for it.
         _ => {

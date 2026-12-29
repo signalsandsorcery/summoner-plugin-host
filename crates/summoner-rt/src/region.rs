@@ -74,6 +74,10 @@ impl Region {
         w32(H_OUT_OFF, geo.out_off() as u32);
         w32(H_MIDI_OFF, geo.midi_off() as u32);
         w32(H_PARAM_OFF, geo.param_off() as u32);
+        w32(H_AUX_IN_CH, geo.aux_in_channels);
+        w32(H_AUX_IN_OFF, geo.aux_in_off() as u32);
+        w32(H_NOTE_EXPR_OFF, geo.note_expr_off() as u32);
+        w32(H_SYSEX_OFF, geo.sysex_off() as u32);
     }
 
     /// The supervisor's creation: an unlinked shm object of `geo.mapped_bytes()`, the header written once.
@@ -146,6 +150,7 @@ impl Region {
             && r32(H_MAX_FRAMES) == geo.max_frames
             && r32(H_CH_IN) == geo.ch_in
             && r32(H_CH_OUT) == geo.ch_out
+            && r32(H_AUX_IN_CH) == geo.aux_in_channels
             && r32(H_SLOT_BYTES) as usize == geo.slot_bytes()
             && map.u64(H_CHAIN_KEY).load(Ordering::Relaxed) == chain_key;
         if !ok {
@@ -313,6 +318,15 @@ impl<'a> Slot<'a> {
             .u32s(self.base + self.geo.out_off() + c * mf * 4, mf)
     }
 
+    /// Auxiliary (sidechain) input channel `c` (`max_frames` samples as f32 bits).
+    #[inline]
+    pub fn aux_input(&self, c: usize) -> &'a [AtomicU32] {
+        let mf = self.geo.max_frames as usize;
+        assert!(c < self.geo.aux_in_channels as usize);
+        self.map
+            .u32s(self.base + self.geo.aux_in_off() + c * mf * 4, mf)
+    }
+
     /// MIDI record `i`: `[offset, bytes, data0..data3]` as six words.
     #[inline]
     pub fn midi(&self, i: usize) -> &'a [AtomicU32] {
@@ -321,12 +335,114 @@ impl<'a> Slot<'a> {
             .u32s(self.base + self.geo.midi_off() + i * MIDI_RECORD, 6)
     }
 
-    /// Parameter change `i`: `[id, value bits]`.
+    /// Parameter change `i`: `[id, value bits, offset]`.
     #[inline]
     pub fn param(&self, i: usize) -> &'a [AtomicU32] {
         assert!(i < self.geo.max_params as usize);
         self.map
-            .u32s(self.base + self.geo.param_off() + i * PARAM_RECORD, 2)
+            .u32s(self.base + self.geo.param_off() + i * PARAM_RECORD, 3)
+    }
+
+    /// Per-note expression record `i`: six 32-bit words (`24` bytes).
+    #[inline]
+    pub fn note_expr(&self, i: usize) -> &'a [AtomicU32] {
+        assert!(i < MAX_NOTE_EXPRESSIONS as usize);
+        self.map.u32s(
+            self.base + self.geo.note_expr_off() + i * NOTE_EXPR_RECORD,
+            6,
+        )
+    }
+
+    /// Bounded SysEx record `i`: 66 32-bit words (`[offset, bytes, data0..data63]`).
+    #[inline]
+    pub fn sysex(&self, i: usize) -> &'a [AtomicU32] {
+        assert!(i < MAX_SYSEX as usize);
+        self.map.u32s(
+            self.base + self.geo.sysex_off() + i * SYSEX_RECORD,
+            SYSEX_RECORD / 4,
+        )
+    }
+
+    /// Stores a [`ParamChange`] into parameter slot `i`.
+    #[inline]
+    pub fn write_param(&self, i: usize, p: ParamChange) {
+        let rec = self.param(i);
+        let words = p.to_words();
+        rec[0].store(words[0], Ordering::Relaxed);
+        rec[1].store(words[1], Ordering::Relaxed);
+        rec[2].store(words[2], Ordering::Relaxed);
+    }
+
+    /// Loads parameter slot `i` as a [`ParamChange`].
+    #[inline]
+    pub fn read_param(&self, i: usize) -> ParamChange {
+        let rec = self.param(i);
+        ParamChange::from_words([
+            rec[0].load(Ordering::Relaxed),
+            rec[1].load(Ordering::Relaxed),
+            rec[2].load(Ordering::Relaxed),
+        ])
+    }
+
+    /// Stores a [`NoteExpression`] into note-expression slot `i`.
+    #[inline]
+    pub fn write_note_expr(&self, i: usize, expr: NoteExpression) {
+        let rec = self.note_expr(i);
+        for (dst, w) in rec.iter().zip(expr.to_words()) {
+            dst.store(w, Ordering::Relaxed);
+        }
+    }
+
+    /// Loads note-expression slot `i` (`None` if malformed).
+    #[inline]
+    pub fn read_note_expr(&self, i: usize) -> Option<NoteExpression> {
+        let rec = self.note_expr(i);
+        NoteExpression::from_words([
+            rec[0].load(Ordering::Relaxed),
+            rec[1].load(Ordering::Relaxed),
+            rec[2].load(Ordering::Relaxed),
+            rec[3].load(Ordering::Relaxed),
+            rec[4].load(Ordering::Relaxed),
+            rec[5].load(Ordering::Relaxed),
+        ])
+    }
+
+    /// Stores a bounded SysEx payload into SysEx slot `i` (truncated to [`MAX_SYSEX_BYTES`]).
+    #[inline]
+    pub fn write_sysex(&self, i: usize, offset: u32, bytes: &[u8]) {
+        let rec = self.sysex(i);
+        let n = bytes.len().min(MAX_SYSEX_BYTES);
+        rec[0].store(offset, Ordering::Relaxed);
+        rec[1].store(n as u32, Ordering::Relaxed);
+        let words = n.div_ceil(4);
+        for w in 0..words {
+            let mut b = [0u8; 4];
+            let start = w * 4;
+            let take = (n - start).min(4);
+            b[..take].copy_from_slice(&bytes[start..start + take]);
+            rec[2 + w].store(u32::from_le_bytes(b), Ordering::Relaxed);
+        }
+    }
+
+    /// Loads SysEx slot `i` into a fixed-capacity [`SysExPacket`].
+    #[inline]
+    pub fn read_sysex(&self, i: usize) -> SysExPacket {
+        let rec = self.sysex(i);
+        let offset = rec[0].load(Ordering::Relaxed);
+        let n = (rec[1].load(Ordering::Relaxed) as usize).min(MAX_SYSEX_BYTES);
+        let mut data = [0u8; MAX_SYSEX_BYTES];
+        let words = n.div_ceil(4);
+        for w in 0..words {
+            let b = rec[2 + w].load(Ordering::Relaxed).to_le_bytes();
+            let start = w * 4;
+            let take = (n - start).min(4);
+            data[start..start + take].copy_from_slice(&b[..take]);
+        }
+        SysExPacket {
+            offset,
+            len: n as u16,
+            data,
+        }
     }
 }
 

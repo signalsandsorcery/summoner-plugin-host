@@ -945,7 +945,7 @@ mod tests {
     fn vst3(c: &mut ScanClass) -> &mut crate::plugin::Vst3Class {
         match c {
             ScanClass::Vst3(v) => v,
-            ScanClass::Au(_) => unreachable!(),
+            ScanClass::Au(_) | ScanClass::Clap(_) => unreachable!(),
         }
     }
 

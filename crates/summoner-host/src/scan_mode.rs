@@ -159,7 +159,11 @@ pub fn run(mut sock: transport::Rx, w: wire::Writer, step_ms: u64, repeat: usize
                         msg.protocol = wire::PROTOCOL;
                         msg.child_id = m.child_id;
                         msg.host = "native".to_string();
-                        msg.formats = vec!["VST3".to_string(), "AudioUnit".to_string()];
+                        msg.formats = vec![
+                            "VST3".to_string(),
+                            "AudioUnit".to_string(),
+                            "CLAP".to_string(),
+                        ];
                         msg.mach_slot0 = false;
                         // A scan child maps no page and hosts no chain: nothing wired.
                         msg.wired_bytes = 0;

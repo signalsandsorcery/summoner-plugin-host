@@ -64,6 +64,7 @@ pub fn summoner_probe::Step::step(&self, name: &str)
 pub fn summoner_probe::Validated::new(name: alloc::string::String, key: alloc::string::String, ok: bool, reason: core::option::Option<alloc::string::String>, detail: core::option::Option<alloc::string::String>) -> summoner_probe::Validated
 pub fn summoner_probe::check_policy(r: &mut summoner_probe::Report, reader: &dyn summoner_probe::PolicyReader)
 pub fn summoner_probe::discover_au(b: &summoner_sys::bundle::Bundle) -> core::result::Result<alloc::vec::Vec<summoner_proto::plugin::ScanClass>, summoner_probe::Error>
+pub fn summoner_probe::discover_clap(b: &summoner_sys::bundle::Bundle) -> core::result::Result<alloc::vec::Vec<summoner_proto::plugin::ScanClass>, summoner_probe::Error>
 pub fn summoner_probe::discover_vst3(b: &summoner_sys::bundle::Bundle) -> core::result::Result<alloc::vec::Vec<summoner_proto::plugin::ScanClass>, summoner_probe::Error>
 pub fn summoner_probe::failed_report(scan: &summoner_proto::codec::Scan, reason: summoner_proto::codec::ScanFailure, detail: impl core::convert::Into<alloc::string::String>) -> summoner_probe::Report
 pub fn summoner_probe::macho::arch_of(exe: &std::path::Path) -> core::io::error::Result<summoner_probe::macho::Arch>
@@ -87,6 +88,7 @@ pub use summoner_probe::ScanFormat = summoner_proto::codec::ScanFormat
 pub use summoner_probe::Scanned = summoner_proto::codec::Scanned
 pub use summoner_probe::ScannedOutcome = summoner_proto::codec::ScannedOutcome
 pub use summoner_probe::discover_au = validate::discover_au
+pub use summoner_probe::discover_clap = validate::discover_clap
 pub use summoner_probe::discover_vst3 = validate::discover_vst3
 pub use summoner_probe::mtime_ms = validate::mtime_ms
 pub variant summoner_probe::macho::Arch::Arm64

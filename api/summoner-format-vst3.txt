@@ -36,6 +36,7 @@ pub fn summoner_format_vst3::desc::match_class(classes: &[summoner_sys::vst3::Cl
 pub fn summoner_format_vst3::desc::of_ref(r: &summoner_proto::plugin::PluginRef) -> core::option::Option<summoner_format_vst3::desc::Description>
 pub fn summoner_format_vst3::desc::parse_class_id(s: &str) -> core::option::Option<[u8; 16]>
 pub fn summoner_format_vst3::load(d: &summoner_format_vst3::desc::Description, ch_in: u32, ch_out: u32) -> core::result::Result<summoner_format_vst3::Vst3Plugin, summoner_format_vst3::Error>
+pub fn summoner_format_vst3::load_with_aux(d: &summoner_format_vst3::desc::Description, ch_in: u32, aux_in_ch: u32, ch_out: u32) -> core::result::Result<summoner_format_vst3::Vst3Plugin, summoner_format_vst3::Error>
 pub fn summoner_format_vst3::set_latency_no_cycle(on: bool)
 pub mod summoner_format_vst3::desc
 pub struct summoner_format_vst3::Error(_);

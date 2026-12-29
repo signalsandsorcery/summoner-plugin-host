@@ -48,6 +48,8 @@ vst3 = ["dep:cc"]
 lab-deaths = []
 # AU v2 hosting (au.rs): AudioToolbox and CoreFoundation, system frameworks; nothing is compiled from the SDK here.
 au = []
+# Clean-room MIT CLAP 1.2 C ABI hosting (clap.rs): dynamic loading behind the bundle gate and safe owned handles.
+clap = []
 # The plugin editor windows (editor.rs): build.rs compiles editor/editor.mm into its OWN
 # dylib, libsummoner_editor.dylib (AppKit linked into it alone); editor.rs dlopens it by absolute path on first use, so
 # no binary of this repo links AppKit, CoreGraphics or libobjc (the release-build link guard).

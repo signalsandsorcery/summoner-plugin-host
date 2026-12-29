@@ -10,5 +10,6 @@ summoner-sys-ui
 summoner-proc
 summoner-format-vst3
 summoner-format-au
+summoner-format-clap
 summoner-probe
 summoner-testproc

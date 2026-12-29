@@ -447,14 +447,14 @@ public:
 
 // Where prepare places the process call's state in the caller's memory: each part aligned to its type.
 struct RtLayout {
-    size_t queues, outQueues, events, ring, total;
+    size_t queues, outQueues, events, ring, ptrs64, samples64, total;
 };
 
 static size_t alignUp(size_t x, size_t a) {
     return (x + a - 1) / a * a;
 }
 
-static RtLayout rtLayout(int32 points, int32 notes) {
+static RtLayout rtLayout(int32 points, int32 notes, int32 maxFrames, int32 f64Channels) {
     RtLayout l{};
     size_t at = 0;
     l.queues = alignUp(at, alignof(Queue));
@@ -464,7 +464,17 @@ static RtLayout rtLayout(int32 points, int32 notes) {
     l.events = alignUp(at, alignof(Event));
     at = l.events + sizeof(Event) * size_t(notes);
     l.ring = alignUp(at, alignof(OutRing));
-    l.total = l.ring + sizeof(OutRing);
+    at = l.ring + sizeof(OutRing);
+    if (f64Channels > 0 && maxFrames > 0) {
+        l.ptrs64 = alignUp(at, alignof(double*));
+        at = l.ptrs64 + sizeof(double*) * size_t(f64Channels);
+        l.samples64 = alignUp(at, alignof(double));
+        at = l.samples64 + sizeof(double) * size_t(f64Channels) * size_t(maxFrames);
+    } else {
+        l.ptrs64 = at;
+        l.samples64 = at;
+    }
+    l.total = at;
     return l;
 }
 
@@ -491,6 +501,13 @@ struct summoner_vst3_plugin {
     // kOffline for a render set's slot (set by prepare), kRealtime for every live one. Kept for
     // reactivate and every process call.
     int32_t processMode = kRealtime;
+    int32_t sampleSize = kSample32;
+    int32_t numInChannels = 0;
+    int32_t numAuxInChannels = 0;
+    int32_t numOutChannels = 0;
+    double** in64 = nullptr;
+    double** auxIn64 = nullptr;
+    double** out64 = nullptr;
     bool active = false;
 };
 
@@ -691,24 +708,71 @@ void summoner_vst3_plugin_destroy(summoner_vst3_plugin* p) noexcept {
     delete p;
 }
 
-int summoner_vst3_plugin_buses(summoner_vst3_plugin* p, int32_t in_ch, int32_t out_ch, int32_t* got_in, int32_t* got_out,
-                          int32_t* has_events) noexcept {
+static SpeakerArrangement speakerArrFor(int32_t n) noexcept {
+    switch (n) {
+        case 0: return SpeakerArr::kEmpty;
+        case 1: return SpeakerArr::kMono;
+        case 2: return SpeakerArr::kStereo;
+        case 3: return SpeakerArr::k30Cine;
+        case 4: return SpeakerArr::k40Cine;
+        case 5: return SpeakerArr::k50;
+        case 6: return SpeakerArr::k51;
+        case 7: return SpeakerArr::k70Cine;
+        case 8: return SpeakerArr::k71Cine;
+        case 12: return SpeakerArr::k71_4;
+        case 16: return SpeakerArr::kAmbi3rdOrderACN;
+        default:
+            if (n > 0 && n < 64)
+                return (SpeakerArrangement(1) << n) - 1;
+            return SpeakerArr::kEmpty;
+    }
+}
+
+static int32_t preferredSampleSize(IAudioProcessor* proc) noexcept {
+    if (proc == nullptr)
+        return -1;
+    if (proc->canProcessSampleSize(kSample32) == kResultTrue)
+        return kSample32;
+    if (proc->canProcessSampleSize(kSample64) == kResultTrue)
+        return kSample64;
+    return -1;
+}
+
+int summoner_vst3_plugin_buses_aux(summoner_vst3_plugin* p, int32_t in_ch, int32_t aux_in_ch, int32_t out_ch,
+                              int32_t* got_in, int32_t* got_aux_in, int32_t* got_out,
+                              int32_t* has_events) noexcept {
     return guarded([&] {
-        auto arr = [](int32_t n) { return n == 1 ? SpeakerArr::kMono : n == 2 ? SpeakerArr::kStereo : 0; };
         const int32 nIn = p->component->getBusCount(kAudio, kInput);
         const int32 nOut = p->component->getBusCount(kAudio, kOutput);
-        SpeakerArrangement ins[1] = {arr(in_ch)}, outs[1] = {arr(out_ch)};
-        p->processor->setBusArrangements(ins, nIn > 0 ? 1 : 0, outs, nOut > 0 ? 1 : 0);
-        auto channels = [&](BusDirection d) -> int32_t {
-            if (p->component->getBusCount(kAudio, d) < 1)
+        SpeakerArrangement ins[2] = {speakerArrFor(in_ch), speakerArrFor(aux_in_ch)};
+        SpeakerArrangement outs[1] = {speakerArrFor(out_ch)};
+        const int32 wantIns = (aux_in_ch > 0 && nIn >= 2) ? 2 : (nIn > 0 ? 1 : 0);
+        if (wantIns == 2) {
+            if (p->processor->setBusArrangements(ins, 2, outs, nOut > 0 ? 1 : 0) != kResultTrue)
+                p->processor->setBusArrangements(ins, 1, outs, nOut > 0 ? 1 : 0);
+        } else {
+            p->processor->setBusArrangements(ins, wantIns, outs, nOut > 0 ? 1 : 0);
+        }
+        auto channels = [&](BusDirection d, int32 idx) -> int32_t {
+            if (p->component->getBusCount(kAudio, d) <= idx)
                 return 0;
             SpeakerArrangement a = 0;
-            p->processor->getBusArrangement(d, 0, a);
-            p->component->activateBus(kAudio, d, 0, true);
+            p->processor->getBusArrangement(d, idx, a);
+            p->component->activateBus(kAudio, d, idx, true);
             return SpeakerArr::getChannelCount(a);
         };
-        *got_in = channels(kInput);
-        *got_out = channels(kOutput);
+        *got_in = channels(kInput, 0);
+        if (aux_in_ch > 0 && nIn >= 2) {
+            *got_aux_in = channels(kInput, 1);
+        } else {
+            if (nIn >= 2)
+                p->component->activateBus(kAudio, kInput, 1, false);
+            *got_aux_in = 0;
+        }
+        *got_out = channels(kOutput, 0);
+        p->numInChannels = *got_in;
+        p->numAuxInChannels = *got_aux_in;
+        p->numOutChannels = *got_out;
         *has_events = p->component->getBusCount(kEvent, kInput) > 0 ? 1 : 0;
         if (*has_events)
             p->component->activateBus(kEvent, kInput, 0, true);
@@ -716,18 +780,43 @@ int summoner_vst3_plugin_buses(summoner_vst3_plugin* p, int32_t in_ch, int32_t o
     });
 }
 
-int32_t summoner_vst3_shim_abi(void) noexcept {  // 3: the placed RT state (summoner_vst3_rt_bytes, prepare's rt / rt_len)
+int summoner_vst3_plugin_buses(summoner_vst3_plugin* p, int32_t in_ch, int32_t out_ch, int32_t* got_in, int32_t* got_out,
+                          int32_t* has_events) noexcept {
+    int32_t got_aux = 0;
+    return summoner_vst3_plugin_buses_aux(p, in_ch, 0, out_ch, got_in, &got_aux, got_out, has_events);
+}
+
+int32_t summoner_vst3_plugin_sample_size(summoner_vst3_plugin* p) noexcept {
+    try {
+        if (p == nullptr || !p->processor)
+            return -1;
+        return preferredSampleSize(p->processor);
+    } catch (...) {
+        return -1;
+    }
+}
+
+int32_t summoner_vst3_shim_abi(void) noexcept {
     return SUMMONER_VST3_SHIM_ABI;
 }
 
-size_t summoner_vst3_rt_bytes(int32_t max_points, int32_t max_notes) noexcept {
-    return rtLayout(std::max(max_points, 1), std::max(max_notes, 1)).total;
+size_t summoner_vst3_rt_bytes(int32_t max_points, int32_t max_events, int32_t max_frames, int32_t f64_channels) noexcept {
+    return rtLayout(std::max(max_points, 1), std::max(max_events, 1), std::max(max_frames, 0),
+                    std::max(f64_channels, 0))
+        .total;
 }
 
 int summoner_vst3_plugin_prepare(summoner_vst3_plugin* p, double rate, int32_t max_frames, int32_t max_points,
-                            int32_t max_notes, int32_t offline, void* rt, size_t rt_len) noexcept {
+                            int32_t max_events, int32_t offline, void* rt, size_t rt_len) noexcept {
     return guarded([&] {
-        const RtLayout lay = rtLayout(std::max(max_points, 1), std::max(max_notes, 1));
+        const int32_t sampleSize = preferredSampleSize(p->processor);
+        if (sampleSize < 0)
+            return SUMMONER_VST3_FAILED;
+        const int32_t nIn = std::max<int32_t>(p->numInChannels, 0);
+        const int32_t nAux = std::max<int32_t>(p->numAuxInChannels, 0);
+        const int32_t nOut = std::max<int32_t>(p->numOutChannels, 0);
+        const int32_t f64Ch = sampleSize == kSample64 ? (nIn + nAux + nOut) : 0;
+        const RtLayout lay = rtLayout(std::max(max_points, 1), std::max(max_events, 1), std::max(max_frames, 1), f64Ch);
         if (rt == nullptr || rt_len < lay.total)
             return SUMMONER_VST3_REFUSED;  // nothing placed: the record still points at its previous memory
         if (p->active) {
@@ -745,16 +834,28 @@ int summoner_vst3_plugin_prepare(summoner_vst3_plugin* p, double rate, int32_t m
         auto* base = static_cast<uint8_t*>(rt);
         p->changes.place(base + lay.queues, std::max(max_points, 1));
         p->outChanges.place(base + lay.outQueues, std::max(max_points, 1));
-        p->events.place(base + lay.events, std::max(max_notes, 1));
+        p->events.place(base + lay.events, std::max(max_events, 1));
         p->outRing = new (base + lay.ring) OutRing{};
+        p->in64 = nullptr;
+        p->auxIn64 = nullptr;
+        p->out64 = nullptr;
+        if (f64Ch > 0 && max_frames > 0) {
+            auto** ptrs = reinterpret_cast<double**>(base + lay.ptrs64);
+            auto* samples = reinterpret_cast<double*>(base + lay.samples64);
+            for (int32_t c = 0; c < f64Ch; ++c)
+                ptrs[c] = samples + size_t(c) * size_t(max_frames);
+            p->in64 = nIn > 0 ? ptrs : nullptr;
+            p->auxIn64 = nAux > 0 ? (ptrs + nIn) : nullptr;
+            p->out64 = nOut > 0 ? (ptrs + nIn + nAux) : nullptr;
+        }
         const int32_t mode = offline ? kOffline : kRealtime;
-        ProcessSetup setup{mode, kSample32, max_frames, rate};
-        if (p->processor->canProcessSampleSize(kSample32) != kResultTrue
-            || p->processor->setupProcessing(setup) != kResultOk)
+        ProcessSetup setup{mode, sampleSize, max_frames, rate};
+        if (p->processor->setupProcessing(setup) != kResultOk)
             return SUMMONER_VST3_FAILED;
         p->rate = rate;
         p->maxFrames = max_frames;
         p->processMode = mode;
+        p->sampleSize = sampleSize;
         if (p->component->setActive(true) != kResultOk)
             return SUMMONER_VST3_FAILED;
         p->active = true;
@@ -770,9 +871,13 @@ int summoner_vst3_plugin_setup_only(summoner_vst3_plugin* p, double rate, int32_
         if (p->active)
             return SUMMONER_VST3_FAILED;
 
+        const int32_t sampleSize = preferredSampleSize(p->processor);
+        if (sampleSize < 0)
+            return SUMMONER_VST3_FAILED;
+
         Steinberg::Vst::ProcessSetup setup {};
         setup.processMode        = Steinberg::Vst::kRealtime;
-        setup.symbolicSampleSize = Steinberg::Vst::kSample32;
+        setup.symbolicSampleSize = sampleSize;
         setup.maxSamplesPerBlock = max_frames;
         setup.sampleRate         = rate;
 
@@ -801,7 +906,7 @@ int summoner_vst3_plugin_reactivate(summoner_vst3_plugin* p) noexcept {
             p->component->setActive(false);
             p->active = false;
         }
-        ProcessSetup setup{p->processMode, kSample32, p->maxFrames, p->rate};
+        ProcessSetup setup{p->processMode, p->sampleSize, p->maxFrames, p->rate};
         if (p->processor->setupProcessing(setup) != kResultOk || p->component->setActive(true) != kResultOk)
             return SUMMONER_VST3_FAILED;
         p->active = true;
@@ -812,13 +917,26 @@ int summoner_vst3_plugin_reactivate(summoner_vst3_plugin* p) noexcept {
 
 int summoner_vst3_plugin_process(summoner_vst3_plugin* p, const summoner_vst3_block* b) noexcept {
     return guarded([&] {
+        if (b->frames < 0 || b->frames > p->maxFrames)
+            return SUMMONER_VST3_FAILED;
         if (!p->changes.fill(b->points, b->num_points))
             return SUMMONER_VST3_FAILED;
         p->events.clear();
-        for (int32_t i = 0; i < b->num_notes; ++i) {
-            const auto& n = b->notes[i];
+        // Merge notes, per-note expressions, and SysEx in ascending sampleOffset order (notes before expressions at
+        // equal sampleOffset, as VST3 requires NoteOn before NoteExpressionValueEvent).
+        int32_t ni = 0, ei = 0, si = 0;
+        while (ni < b->num_notes || ei < b->num_exprs || si < b->num_sysex) {
+            const int32_t no = ni < b->num_notes ? b->notes[ni].offset : INT32_MAX;
+            const int32_t eo = ei < b->num_exprs ? b->exprs[ei].offset : INT32_MAX;
+            const int32_t so = si < b->num_sysex ? b->sysex[si].offset : INT32_MAX;
             Event e{};
-            fill_event(n, e);
+            if (ni < b->num_notes && no <= eo && no <= so) {
+                fill_event(b->notes[ni++], e);
+            } else if (ei < b->num_exprs && eo <= so) {
+                fill_note_expr(b->exprs[ei++], e);
+            } else {
+                fill_sysex(b->sysex[si++], e);
+            }
             p->events.addEvent(e);
         }
         const auto& t = *b->transport;
@@ -845,25 +963,75 @@ int summoner_vst3_plugin_process(summoner_vst3_plugin* p, const summoner_vst3_bl
         }
         if (t.system_time_valid) { c.state |= ProcessContext::kSystemTimeValid; c.systemTime = t.system_time_ns; }
 
-        AudioBusBuffers in{}, out{};
-        in.numChannels = b->num_inputs;
-        in.channelBuffers32 = const_cast<float**>(b->inputs);
-        out.numChannels = b->num_outputs;
-        out.channelBuffers32 = const_cast<float**>(b->outputs);
+        const int32_t frames = b->frames;
+        AudioBusBuffers ins[2] = {};
+        AudioBusBuffers out = {};
+        const bool hasMainIn = b->num_inputs > 0;
+        const bool hasAuxIn = b->num_aux_inputs > 0 && p->numAuxInChannels > 0;
+        const int32_t numInputBuses = hasAuxIn ? 2 : (hasMainIn ? 1 : 0);
+
+        if (p->sampleSize == kSample64) {
+            for (int32_t ch = 0; ch < p->numInChannels; ++ch) {
+                double* dst = p->in64[ch];
+                if (ch < b->num_inputs && b->inputs != nullptr && b->inputs[ch] != nullptr) {
+                    const float* src = b->inputs[ch];
+                    for (int32_t f = 0; f < frames; ++f)
+                        dst[f] = double(src[f]);
+                } else {
+                    std::memset(dst, 0, size_t(frames) * sizeof(double));
+                }
+            }
+            for (int32_t ch = 0; ch < p->numAuxInChannels; ++ch) {
+                double* dst = p->auxIn64[ch];
+                if (ch < b->num_aux_inputs && b->aux_inputs != nullptr && b->aux_inputs[ch] != nullptr) {
+                    const float* src = b->aux_inputs[ch];
+                    for (int32_t f = 0; f < frames; ++f)
+                        dst[f] = double(src[f]);
+                } else {
+                    std::memset(dst, 0, size_t(frames) * sizeof(double));
+                }
+            }
+            for (int32_t ch = 0; ch < p->numOutChannels; ++ch)
+                std::memset(p->out64[ch], 0, size_t(frames) * sizeof(double));
+
+            ins[0].numChannels = p->numInChannels;
+            ins[0].channelBuffers64 = p->in64;
+            ins[1].numChannels = p->numAuxInChannels;
+            ins[1].channelBuffers64 = p->auxIn64;
+            out.numChannels = p->numOutChannels;
+            out.channelBuffers64 = p->out64;
+        } else {
+            ins[0].numChannels = b->num_inputs;
+            ins[0].channelBuffers32 = const_cast<float**>(b->inputs);
+            ins[1].numChannels = b->num_aux_inputs;
+            ins[1].channelBuffers32 = const_cast<float**>(b->aux_inputs);
+            out.numChannels = b->num_outputs;
+            out.channelBuffers32 = const_cast<float**>(b->outputs);
+        }
+
         ProcessData d{};
         d.processMode = p->processMode;
-        d.symbolicSampleSize = kSample32;
-        d.numSamples = b->frames;
-        d.numInputs = b->num_inputs > 0 ? 1 : 0;
-        d.numOutputs = b->num_outputs > 0 ? 1 : 0;
-        d.inputs = b->num_inputs > 0 ? &in : nullptr;
-        d.outputs = b->num_outputs > 0 ? &out : nullptr;
+        d.symbolicSampleSize = p->sampleSize;
+        d.numSamples = frames;
+        d.numInputs = numInputBuses;
+        d.numOutputs = (p->sampleSize == kSample64 ? p->numOutChannels : b->num_outputs) > 0 ? 1 : 0;
+        d.inputs = numInputBuses > 0 ? ins : nullptr;
+        d.outputs = d.numOutputs > 0 ? &out : nullptr;
         d.inputParameterChanges = &p->changes;
         d.outputParameterChanges = &p->outChanges;
         d.inputEvents = &p->events;
         d.processContext = &c;
         p->outChanges.used = 0;
         const tresult r = p->processor->process(d);
+        if (p->sampleSize == kSample64 && r == kResultOk) {
+            const int32_t copyOut = std::min(b->num_outputs, p->numOutChannels);
+            for (int32_t ch = 0; ch < copyOut; ++ch) {
+                float* dst = b->outputs[ch];
+                const double* src = p->out64[ch];
+                for (int32_t f = 0; f < frames; ++f)
+                    dst[f] = float(src[f]);
+            }
+        }
         for (int32 i = 0; i < p->outChanges.used; ++i) {
             const OutQueue& q = p->outChanges.queues[i];
             if (q.count > 0)

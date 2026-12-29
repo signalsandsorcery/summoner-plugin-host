@@ -1,0 +1,18 @@
+[package]
+name = "summoner-format-clap"
+description = "Clean-room MIT CLAP 1.2 slots for the host child: a slot's bundle or shared library and CLAP plugin id, and the summoner-proc Plugin / Dsp over summoner-sys's safe CLAP handles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+runecraft-rt.workspace = true
+summoner-plugin.workspace = true
+summoner-proto.workspace = true
+summoner-proc.workspace = true
+summoner-sys = { workspace = true, features = ["clap"] }
+
+[[example]]
+name = "summoner_format_clap_quickstart"
+test = true

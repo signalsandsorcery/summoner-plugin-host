@@ -184,7 +184,11 @@ pub fn reader_thread(
                     if cfg!(feature = "test-hooks") {
                         formats.push("summoner-test".to_string());
                     }
-                    formats.extend(["VST3".to_string(), "AudioUnit".to_string()]);
+                    formats.extend([
+                        "VST3".to_string(),
+                        "AudioUnit".to_string(),
+                        "CLAP".to_string(),
+                    ]);
                     // The child-wide memory wired at hello (the page), and what a refusal left unwired.
                     let (wired_bytes, unwired_bytes) = (
                         sh.page().map_or(0, |p| p.wired_bytes()),

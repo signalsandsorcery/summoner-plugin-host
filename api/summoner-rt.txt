@@ -163,19 +163,26 @@ impl<'a> !core::marker::Send for summoner_rt::rt::Chase<'a>
 impl<'a> !core::marker::Sync for summoner_rt::rt::Chase<'a>
 impl<'a> core::clone::Clone for summoner_rt::region::Slot<'a>
 impl<'a> core::clone::Clone for summoner_rt::render::RenderBlock<'a>
+impl<'a> core::clone::Clone for summoner_rt::rt::BlockEvents<'a>
 impl<'a> core::clone::Clone for summoner_rt::rt::Chase<'a>
 impl<'a> core::clone::TrivialClone for summoner_rt::region::Slot<'a>
 impl<'a> core::clone::TrivialClone for summoner_rt::render::RenderBlock<'a>
+impl<'a> core::clone::TrivialClone for summoner_rt::rt::BlockEvents<'a>
 impl<'a> core::clone::TrivialClone for summoner_rt::rt::Chase<'a>
+impl<'a> core::default::Default for summoner_rt::rt::BlockEvents<'a>
 impl<'a> core::default::Default for summoner_rt::rt::Chase<'a>
 impl<'a> core::fmt::Debug for summoner_rt::render::RenderBlock<'a>
+impl<'a> core::fmt::Debug for summoner_rt::rt::BlockEvents<'a>
 impl<'a> core::marker::Copy for summoner_rt::region::Slot<'a>
 impl<'a> core::marker::Copy for summoner_rt::render::RenderBlock<'a>
+impl<'a> core::marker::Copy for summoner_rt::rt::BlockEvents<'a>
 impl<'a> core::marker::Copy for summoner_rt::rt::Chase<'a>
 impl<'a> core::marker::Send for summoner_rt::region::Slot<'a>
 impl<'a> core::marker::Send for summoner_rt::render::RenderBlock<'a>
+impl<'a> core::marker::Send for summoner_rt::rt::BlockEvents<'a>
 impl<'a> core::marker::Sync for summoner_rt::region::Slot<'a>
 impl<'a> core::marker::Sync for summoner_rt::render::RenderBlock<'a>
+impl<'a> core::marker::Sync for summoner_rt::rt::BlockEvents<'a>
 pub const summoner_rt::ChainState::FRESH_TAG: u8 = u8::MAX
 pub const summoner_rt::Chase::NONE: summoner_rt::rt::Chase<'static> = _
 pub const summoner_rt::MAX_CHASED_EDGES: u32 = 2
@@ -212,6 +219,10 @@ pub field summoner_rt::AudioCounters::ring_ticks_total: core::sync::atomic::Atom
 pub field summoner_rt::AudioCounters::rings: core::sync::atomic::AtomicU64
 pub field summoner_rt::AudioCounters::silenced: core::sync::atomic::AtomicU64
 pub field summoner_rt::AudioCounters::slot_bypassed: core::sync::atomic::AtomicU64
+pub field summoner_rt::BlockEvents::aux_in: &'a [&'a [f32]]
+pub field summoner_rt::BlockEvents::note_expressions: &'a [summoner_proto::layout::NoteExpression]
+pub field summoner_rt::BlockEvents::param_changes: &'a [summoner_proto::layout::ParamChange]
+pub field summoner_rt::BlockEvents::sysex: &'a [summoner_proto::layout::SysExEvent<'a>]
 pub field summoner_rt::ChainLink::depth: u8
 pub field summoner_rt::ChainLink::group: u8
 pub field summoner_rt::ChainLink::monitor: bool
@@ -270,11 +281,16 @@ pub field summoner_rt::render::Fault::Threw::status: u32
 pub field summoner_rt::render::Fault::TimedOut::seq: u64
 pub field summoner_rt::render::Fault::WaitFailed::errno: i32
 pub field summoner_rt::render::Fault::WaitFailed::seq: u64
+pub field summoner_rt::render::RenderBlock::aux_input: &'a [&'a [f32]]
+pub field summoner_rt::render::RenderBlock::channels_in: &'a [&'a [f32]]
 pub field summoner_rt::render::RenderBlock::frames: usize
 pub field summoner_rt::render::RenderBlock::input: [&'a [f32]; 2]
 pub field summoner_rt::render::RenderBlock::midi: &'a [(u32, summoner_rt::midi::Event3)]
+pub field summoner_rt::render::RenderBlock::note_expressions: &'a [summoner_proto::layout::NoteExpression]
+pub field summoner_rt::render::RenderBlock::param_changes: &'a [summoner_proto::layout::ParamChange]
 pub field summoner_rt::render::RenderBlock::params: &'a [(u32, f32)]
 pub field summoner_rt::render::RenderBlock::reset: bool
+pub field summoner_rt::render::RenderBlock::sysex: &'a [summoner_proto::layout::SysExEvent<'a>]
 pub field summoner_rt::render::RenderBlock::transport: orrery_time::Transport
 pub field summoner_rt::render::RenderConfig::block_budget: core::time::Duration
 pub field summoner_rt::render::RenderConfig::slice: core::time::Duration
@@ -315,6 +331,10 @@ pub field summoner_rt::rt::AudioCounters::ring_ticks_total: core::sync::atomic::
 pub field summoner_rt::rt::AudioCounters::rings: core::sync::atomic::AtomicU64
 pub field summoner_rt::rt::AudioCounters::silenced: core::sync::atomic::AtomicU64
 pub field summoner_rt::rt::AudioCounters::slot_bypassed: core::sync::atomic::AtomicU64
+pub field summoner_rt::rt::BlockEvents::aux_in: &'a [&'a [f32]]
+pub field summoner_rt::rt::BlockEvents::note_expressions: &'a [summoner_proto::layout::NoteExpression]
+pub field summoner_rt::rt::BlockEvents::param_changes: &'a [summoner_proto::layout::ParamChange]
+pub field summoner_rt::rt::BlockEvents::sysex: &'a [summoner_proto::layout::SysExEvent<'a>]
 pub field summoner_rt::rt::ChainLink::depth: u8
 pub field summoner_rt::rt::ChainLink::group: u8
 pub field summoner_rt::rt::ChainLink::monitor: bool
@@ -366,7 +386,10 @@ pub fn summoner_rt::ChainState::set_live_note(&mut self, note: core::option::Opt
 pub fn summoner_rt::ChainState::suspend(&mut self)
 pub fn summoner_rt::ChainState::visit(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters) -> bool
 pub fn summoner_rt::ChainState::visit_chased(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters, chase: &summoner_rt::rt::Chase<'_>) -> bool
+pub fn summoner_rt::ChainState::visit_extended(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: &mut [&mut [f32]], events: &[orrery_time::TimedMidi], extra: &summoner_rt::rt::BlockEvents<'_>, params: &[f64], counters: &summoner_rt::rt::AudioCounters, chase: &summoner_rt::rt::Chase<'_>) -> bool
+pub fn summoner_rt::ChainState::with_channels(self, channels: usize) -> summoner_rt::rt::ChainState
 pub fn summoner_rt::ChainState::with_dry(self) -> summoner_rt::rt::ChainState
+pub fn summoner_rt::ChainState::with_dry_for_rate(self, sample_rate: f64) -> summoner_rt::rt::ChainState
 pub fn summoner_rt::ChaseNote::new(note: u8, velocity: u8) -> summoner_rt::rt::ChaseNote
 pub fn summoner_rt::ChaseQuery::sounding(&self, p: u64, eps: u64, f: &mut dyn core::ops::function::FnMut(summoner_rt::rt::ChaseNote))
 pub fn summoner_rt::ChaseStats::new(edges: u32, chased: u32, skipped: u32, release_steps: u32) -> summoner_rt::rt::ChaseStats
@@ -458,19 +481,34 @@ pub fn summoner_rt::region::Region::seq_waker(&self) -> runecraft_ipc::bridge::W
 pub fn summoner_rt::region::Region::slot(&self, seq: u64) -> summoner_rt::region::Slot<'_>
 pub fn summoner_rt::region::Region::wire(&self) -> core::result::Result<u64, runecraft_rt::os::LockError>
 pub fn summoner_rt::region::Region::wired_bytes(&self) -> u64
+pub fn summoner_rt::region::Slot::aux_input(&self, c: usize) -> &'a [core::sync::atomic::AtomicU32]
 pub fn summoner_rt::region::Slot::input(&self, c: usize) -> &'a [core::sync::atomic::AtomicU32]
 pub fn summoner_rt::region::Slot::midi(&self, i: usize) -> &'a [core::sync::atomic::AtomicU32]
+pub fn summoner_rt::region::Slot::note_expr(&self, i: usize) -> &'a [core::sync::atomic::AtomicU32]
 pub fn summoner_rt::region::Slot::output(&self, c: usize) -> &'a [core::sync::atomic::AtomicU32]
 pub fn summoner_rt::region::Slot::param(&self, i: usize) -> &'a [core::sync::atomic::AtomicU32]
+pub fn summoner_rt::region::Slot::read_note_expr(&self, i: usize) -> core::option::Option<summoner_proto::layout::NoteExpression>
+pub fn summoner_rt::region::Slot::read_param(&self, i: usize) -> summoner_proto::layout::ParamChange
+pub fn summoner_rt::region::Slot::read_sysex(&self, i: usize) -> summoner_proto::layout::SysExPacket
+pub fn summoner_rt::region::Slot::sysex(&self, i: usize) -> &'a [core::sync::atomic::AtomicU32]
 pub fn summoner_rt::region::Slot::u32(&self, off: usize) -> &'a core::sync::atomic::AtomicU32
 pub fn summoner_rt::region::Slot::u64(&self, off: usize) -> &'a core::sync::atomic::AtomicU64
+pub fn summoner_rt::region::Slot::write_note_expr(&self, i: usize, expr: summoner_proto::layout::NoteExpression)
+pub fn summoner_rt::region::Slot::write_param(&self, i: usize, p: summoner_proto::layout::ParamChange)
+pub fn summoner_rt::region::Slot::write_sysex(&self, i: usize, offset: u32, bytes: &[u8])
 pub fn summoner_rt::region::StatusRecord::new(op: u32, slot: u32, chain_key: u64, op_start_ticks: u64, name: alloc::string::String) -> summoner_rt::region::StatusRecord
 pub fn summoner_rt::render::BlockOutcome::new(seq: u64, status: u32, non_finite: u32, slices_timed_out: u32) -> summoner_rt::render::BlockOutcome
 pub fn summoner_rt::render::RenderBlock::new(frames: usize, input: [&'a [f32]; 2], midi: &'a [(u32, summoner_rt::midi::Event3)], params: &'a [(u32, f32)], transport: orrery_time::Transport, reset: bool) -> summoner_rt::render::RenderBlock<'a>
+pub fn summoner_rt::render::RenderBlock::with_aux_input(self, aux_input: &'a [&'a [f32]]) -> summoner_rt::render::RenderBlock<'a>
+pub fn summoner_rt::render::RenderBlock::with_channels_in(self, channels_in: &'a [&'a [f32]]) -> summoner_rt::render::RenderBlock<'a>
+pub fn summoner_rt::render::RenderBlock::with_note_expressions(self, note_expressions: &'a [summoner_proto::layout::NoteExpression]) -> summoner_rt::render::RenderBlock<'a>
+pub fn summoner_rt::render::RenderBlock::with_param_changes(self, param_changes: &'a [summoner_proto::layout::ParamChange]) -> summoner_rt::render::RenderBlock<'a>
+pub fn summoner_rt::render::RenderBlock::with_sysex(self, sysex: &'a [summoner_proto::layout::SysExEvent<'a>]) -> summoner_rt::render::RenderBlock<'a>
 pub fn summoner_rt::render::RenderConfig::new(block_budget: core::time::Duration, slice: core::time::Duration) -> summoner_rt::render::RenderConfig
 pub fn summoner_rt::render::RenderConfig::with_budget_setting(setting: core::option::Option<&str>) -> summoner_rt::render::RenderConfig
 pub fn summoner_rt::render::RenderError::retryable(&self) -> bool
 pub fn summoner_rt::render::RenderJob::block(&self, link: &summoner_rt::rt::ChainLink, b: &summoner_rt::render::RenderBlock<'_>, out: [&mut [f32]; 2]) -> core::result::Result<summoner_rt::render::BlockOutcome, summoner_rt::render::Fault>
+pub fn summoner_rt::render::RenderJob::block_channels(&self, link: &summoner_rt::rt::ChainLink, b: &summoner_rt::render::RenderBlock<'_>, out: &mut [&mut [f32]]) -> core::result::Result<summoner_rt::render::BlockOutcome, summoner_rt::render::Fault>
 pub fn summoner_rt::render::RenderJob::cancel_flag(&self) -> &alloc::rcs::arc::Arc<core::sync::atomic::AtomicBool>
 pub fn summoner_rt::render::RenderJob::fail(&self, f: summoner_rt::render::Fault)
 pub fn summoner_rt::render::RenderJob::fault(&self) -> core::option::Option<summoner_rt::render::RenderError>
@@ -480,6 +518,7 @@ pub fn summoner_rt::render::RenderJob::stats(&self) -> (u64, u64, u64)
 pub fn summoner_rt::render::RenderMemory::new(live_child_rss: u64, live_chains: u32, render_chains: u32, free_physical: u64) -> summoner_rt::render::RenderMemory
 pub fn summoner_rt::render::RenderRefused::new(needed: u64, available: u64, memory: summoner_rt::render::RenderMemory) -> summoner_rt::render::RenderRefused
 pub fn summoner_rt::render::RenderWorker::block(&mut self, b: &summoner_rt::render::RenderBlock<'_>, out: [&mut [f32]; 2], cancel: &core::sync::atomic::AtomicBool) -> core::result::Result<summoner_rt::render::BlockOutcome, summoner_rt::render::RenderError>
+pub fn summoner_rt::render::RenderWorker::block_channels(&mut self, b: &summoner_rt::render::RenderBlock<'_>, out: &mut [&mut [f32]], cancel: &core::sync::atomic::AtomicBool) -> core::result::Result<summoner_rt::render::BlockOutcome, summoner_rt::render::RenderError>
 pub fn summoner_rt::render::RenderWorker::link(&self) -> &alloc::rcs::arc::Arc<summoner_rt::rt::ChainLink>
 pub fn summoner_rt::render::RenderWorker::new(link: alloc::rcs::arc::Arc<summoner_rt::rt::ChainLink>, cfg: summoner_rt::render::RenderConfig) -> core::result::Result<summoner_rt::render::RenderWorker, summoner_rt::render::RenderError>
 pub fn summoner_rt::render::RenderWorker::next_seq(&self) -> u64
@@ -509,7 +548,10 @@ pub fn summoner_rt::rt::ChainState::set_live_note(&mut self, note: core::option:
 pub fn summoner_rt::rt::ChainState::suspend(&mut self)
 pub fn summoner_rt::rt::ChainState::visit(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters) -> bool
 pub fn summoner_rt::rt::ChainState::visit_chased(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: [&mut [f32]; 2], events: &[orrery_time::TimedMidi], params: &[f64], counters: &summoner_rt::rt::AudioCounters, chase: &summoner_rt::rt::Chase<'_>) -> bool
+pub fn summoner_rt::rt::ChainState::visit_extended(&mut self, link: &summoner_rt::rt::ChainLink, v: &summoner_rt::rt::Visit, io: &mut [&mut [f32]], events: &[orrery_time::TimedMidi], extra: &summoner_rt::rt::BlockEvents<'_>, params: &[f64], counters: &summoner_rt::rt::AudioCounters, chase: &summoner_rt::rt::Chase<'_>) -> bool
+pub fn summoner_rt::rt::ChainState::with_channels(self, channels: usize) -> summoner_rt::rt::ChainState
 pub fn summoner_rt::rt::ChainState::with_dry(self) -> summoner_rt::rt::ChainState
+pub fn summoner_rt::rt::ChainState::with_dry_for_rate(self, sample_rate: f64) -> summoner_rt::rt::ChainState
 pub fn summoner_rt::rt::ChaseNote::new(note: u8, velocity: u8) -> summoner_rt::rt::ChaseNote
 pub fn summoner_rt::rt::ChaseQuery::sounding(&self, p: u64, eps: u64, f: &mut dyn core::ops::function::FnMut(summoner_rt::rt::ChaseNote))
 pub fn summoner_rt::rt::ChaseStats::new(edges: u32, chased: u32, skipped: u32, release_steps: u32) -> summoner_rt::rt::ChaseStats
@@ -527,6 +569,7 @@ pub mod summoner_rt::region
 pub mod summoner_rt::render
 pub mod summoner_rt::rt
 pub mod summoner_rt::sync
+pub struct summoner_rt::BlockEvents<'a>
 pub struct summoner_rt::ChainState {private fields}
 pub struct summoner_rt::Chase<'a>
 pub struct summoner_rt::ChildPage {private fields}
@@ -539,6 +582,7 @@ pub struct summoner_rt::region::Region {private fields}
 pub struct summoner_rt::region::Slot<'a> {private fields}
 pub struct summoner_rt::render::RenderJob {private fields}
 pub struct summoner_rt::render::RenderWorker {private fields}
+pub struct summoner_rt::rt::BlockEvents<'a>
 pub struct summoner_rt::rt::ChainState {private fields}
 pub struct summoner_rt::rt::Chase<'a>
 pub struct summoner_rt::rt::Visit
@@ -546,6 +590,7 @@ pub trait summoner_rt::ChaseQuery
 pub trait summoner_rt::rt::ChaseQuery
 pub type summoner_rt::midi::Event3 = [u8; 3]
 pub use summoner_rt::AudioCounters = rt::AudioCounters
+pub use summoner_rt::BlockEvents = rt::BlockEvents
 pub use summoner_rt::ChainLink = rt::ChainLink
 pub use summoner_rt::ChainState = rt::ChainState
 pub use summoner_rt::Chase = rt::Chase
@@ -556,16 +601,30 @@ pub use summoner_rt::ChildPage = region::ChildPage
 pub use summoner_rt::HeldNotes = rt::HeldNotes
 pub use summoner_rt::HubEndpoints = region::HubEndpoints
 pub use summoner_rt::MAX_CHASED_EDGES = rt::MAX_CHASED_EDGES
+pub use summoner_rt::MAX_DRY_LATENCY = rt::MAX_DRY_LATENCY
 pub use summoner_rt::MidiEvent = rt::MidiEvent
+pub use summoner_rt::NoteExpression = rt::NoteExpression
+pub use summoner_rt::NoteExpressionKind = rt::NoteExpressionKind
+pub use summoner_rt::ParamChange = rt::ParamChange
 pub use summoner_rt::Region = region::Region
+pub use summoner_rt::SysExEvent = rt::SysExEvent
+pub use summoner_rt::SysExPacket = rt::SysExPacket
 pub use summoner_rt::Tempo = rt::Tempo
 pub use summoner_rt::Transport = rt::Transport
 pub use summoner_rt::Visit = rt::Visit
 pub use summoner_rt::chase_frames = rt::chase_frames
+pub use summoner_rt::dry_latency_for_rate = rt::dry_latency_for_rate
+pub use summoner_rt::rt::MAX_DRY_LATENCY = summoner_proto::layout::MAX_DRY_LATENCY
 pub use summoner_rt::rt::MidiEvent = orrery_time::TimedMidi
+pub use summoner_rt::rt::NoteExpression = summoner_proto::layout::NoteExpression
+pub use summoner_rt::rt::NoteExpressionKind = summoner_proto::layout::NoteExpressionKind
+pub use summoner_rt::rt::ParamChange = summoner_proto::layout::ParamChange
+pub use summoner_rt::rt::SysExEvent = summoner_proto::layout::SysExEvent
+pub use summoner_rt::rt::SysExPacket = summoner_proto::layout::SysExPacket
 pub use summoner_rt::rt::Tempo = orrery_time::Tempo
 pub use summoner_rt::rt::Transport = orrery_time::Transport
 pub use summoner_rt::rt::chase_frames = orrery_time::chase_frames
+pub use summoner_rt::rt::dry_latency_for_rate = summoner_proto::layout::dry_latency_for_rate
 pub use summoner_rt::sync::AtomicU32 = std::sync::atomic::AtomicU32
 pub use summoner_rt::sync::AtomicU64 = std::sync::atomic::AtomicU64
 pub use summoner_rt::sync::Doorbell = runecraft_ipc::bridge::Doorbell

@@ -392,6 +392,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "summoner-format-clap"
+version = "0.4.3"
+dependencies = [
+ "runecraft-rt",
+ "summoner-plugin",
+ "summoner-proc",
+ "summoner-proto",
+ "summoner-sys",
+]
+
+[[package]]
 name = "summoner-format-vst3"
 version = "0.4.3"
 dependencies = [
@@ -416,6 +427,7 @@ dependencies = [
  "sha2",
  "summoner",
  "summoner-format-au",
+ "summoner-format-clap",
  "summoner-format-vst3",
  "summoner-plugin",
  "summoner-probe",
@@ -444,6 +456,7 @@ dependencies = [
  "serde",
  "serde_json",
  "summoner-format-au",
+ "summoner-format-clap",
  "summoner-format-vst3",
  "summoner-proc",
  "summoner-proto",

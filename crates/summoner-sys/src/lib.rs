@@ -28,6 +28,8 @@ pub mod alloc_count;
 #[cfg(feature = "au")]
 pub mod au;
 pub mod bundle;
+#[cfg(feature = "clap")]
+pub mod clap;
 pub mod crash;
 
 #[cfg(any(
