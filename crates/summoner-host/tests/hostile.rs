@@ -273,6 +273,107 @@ fn a_wedge_in_process_is_downed_by_the_wedge_detector() {
     rig.recorder_clean();
 }
 
+/// The child's threads that run in a realtime class (`SCHED_FIFO` 1, `SCHED_RR` 2), by the kernel's own account.
+#[cfg(target_os = "linux")]
+fn realtime_threads(pid: u32) -> usize {
+    let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).expect("the child runs");
+    tasks
+        .filter_map(|t| std::fs::read_to_string(t.ok()?.path().join("stat")).ok())
+        .filter(|stat| {
+            // Field 41 is the policy; the name (field 2) may hold spaces, so count from its closing bracket.
+            let policy = stat
+                .rsplit_once(')')
+                .and_then(|(_, rest)| rest.split_whitespace().nth(38));
+            matches!(policy, Some("1" | "2"))
+        })
+        .count()
+}
+
+/// Whether this machine gave the chain a realtime class: without one the kernel's limit does not apply.
+#[cfg(target_os = "linux")]
+fn runs_realtime(rig: &Rig, test: &str) -> bool {
+    let realtime = realtime_threads(rig.bridge.counters().child_pid()) > 0;
+    if !realtime {
+        eprintln!("SKIPPED {test}: this machine gives no realtime class");
+    }
+    realtime
+}
+
+/// Linux: a plugin that never returns from a realtime block is ended by the kernel, with no help from the wedge
+/// detector (its manual clock never moves here), and the death is the plugin's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wedge_on_a_realtime_thread_is_ended_by_the_kernel() {
+    const NAME: &str = "a_wedge_on_a_realtime_thread_is_ended_by_the_kernel";
+    if lab_plugins::absent(NAME) {
+        return;
+    }
+    let mut rig = Rig::start("hostile-rt-wedge");
+    let link = load(&mut rig, HOSTILE, &[4]).expect("loads");
+    let mut eng = engine(&link, vec![0.0]);
+    eng.block();
+    assert!(settle(&link, Duration::from_secs(5)), "a sound block first");
+    if !runs_realtime(&rig, NAME) {
+        return;
+    }
+    set(&mut eng, 0, 1.0);
+    run_until_stuck(&mut eng, &link);
+    rig.wait(|e| {
+        matches!(
+            e,
+            Event::ChainDown {
+                key: KEY,
+                reason: DownReason::Crash
+            }
+        )
+    });
+    match rig.wait(|e| matches!(e, Event::ChildExited { .. })) {
+        Event::ChildExited { status, .. } => {
+            assert!(
+                status.contains("Signaled(9)"),
+                "the kernel's kill: {status}"
+            )
+        }
+        e => panic!("{e:?}"),
+    }
+    assert_eq!(rig.bridge.counters().wedges(), 0, "not the detector's");
+    rig.recorder_clean();
+}
+
+/// Linux: a chain that is only behind, with a backlog it works through without a wait, is not taken for a stuck one: it
+/// outlives the kernel's limit on a realtime thread.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_realtime_chain_that_is_behind_outlives_the_kernels_limit() {
+    const NAME: &str = "a_realtime_chain_that_is_behind_outlives_the_kernels_limit";
+    const BACKLOG: u64 = 12; // at 100 ms of CPU a block: more than twice the limit
+    if lab_plugins::absent(NAME) {
+        return;
+    }
+    let mut rig = Rig::start("hostile-rt-behind");
+    let link = load(&mut rig, HOSTILE, &[5]).expect("loads");
+    let mut eng = engine(&link, vec![1.0]);
+    // Both slots of the region hold a block that burns.
+    for _ in 0..2 {
+        eng.block();
+        assert!(settle(&link, Duration::from_secs(5)), "a slow block ends");
+    }
+    if !runs_realtime(&rig, NAME) {
+        return;
+    }
+    let r = &link.region;
+    r.seq().fetch_add(BACKLOG, Ordering::AcqRel);
+    let t = Instant::now();
+    assert!(settle(&link, Duration::from_secs(10)), "it catches up");
+    assert!(
+        t.elapsed() > Duration::from_millis(1000),
+        "the blocks were slow: {:?}",
+        t.elapsed()
+    );
+    assert_eq!(rig.bridge.counters().child_deaths(), 0, "nothing died");
+    rig.recorder_clean();
+}
+
 /// A crash inside the plugin's creation (chain.load) or its prepare is attributed by the status record to that
 /// op, and the second death of the slot quarantines it. The hostile VST3 prepares inside `setupProcessing`, which this
 /// child first calls at load (with a placeholder setup), so its "crash in

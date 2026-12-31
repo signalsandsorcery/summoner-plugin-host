@@ -17,6 +17,7 @@
 //! - [`proc_exit`]: the immediate exit (`_exit`), the way the child always ends: no `atexit` handlers, no plugin's
 //!   static destructors.
 //! - [`qos`]: the calling thread's QoS class, read back (`pthread_get_qos_class_np`, read-only).
+//! - `rttime` (Linux): the CPU limit on the process's realtime threads.
 //! - [`workgroup`] (macOS): the audio workgroup (`os_workgroup` create-with-port / join / leave), groundwork,
 //!   not wired yet (the host application cannot hand over a raw port).
 //!
@@ -48,6 +49,8 @@ mod links;
 pub mod num;
 pub mod proc_exit;
 pub mod qos;
+#[cfg(target_os = "linux")]
+pub mod rttime;
 pub mod sha256;
 #[cfg(feature = "vst3")]
 pub mod vst3;

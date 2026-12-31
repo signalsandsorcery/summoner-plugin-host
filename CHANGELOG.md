@@ -6,6 +6,10 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Fixed
 
+- Linux: a plugin that never returns from a realtime block no longer holds a core until the wedge detector acts. The host
+  program limits its realtime threads to at most half a second of CPU without blocking (`RLIMIT_RTTIME`), so the kernel ends it
+  and the application recovers as from any crash. A chain that is only behind is not affected. The application's own
+  process is never limited.
 - Windows: a scan report counts the bytes of the child's stderr that were lost because the child wrote faster than they
   were read. They are in `Captured::total`, `Captured::cut` is true and the marker names how many are gone; before, such a
   report looked complete.

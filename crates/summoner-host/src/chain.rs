@@ -1049,6 +1049,22 @@ impl AudioRole {
     }
 }
 
+/// Linux: how long a chain's thread may run without a wait before it sleeps for a moment between two blocks.
+#[cfg(target_os = "linux")]
+const BREATH_AFTER: Duration = Duration::from_millis(20);
+
+/// Linux: the kernel's limit counts the CPU time of a realtime thread since it last blocked, and a chain that needs
+/// nearly the whole period catches up on a late block without one wait, for as long as that takes. A moment's sleep
+/// between two blocks starts the count again, so the limit measures one block of a plugin and never a chain that is
+/// behind. Mutation `mutant_chain_never_breathes` (tests/hostile.rs).
+#[cfg(target_os = "linux")]
+fn breathe(since_wait: &mut Instant) {
+    if since_wait.elapsed() >= BREATH_AFTER && !cfg!(mutant_chain_never_breathes) {
+        std::thread::sleep(Duration::from_micros(1));
+        *since_wait = Instant::now();
+    }
+}
+
 fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
     #[cfg(windows)]
     let mut role = AudioRole::default();
@@ -1062,6 +1078,16 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
             Duration::from_secs_f64(c.geo.max_frames as f64 / c.rate)
         };
         if !period.is_zero() {
+            // Before the thread is realtime. Mutation `mutant_child_rttime_unset` (tests/hostile.rs).
+            #[cfg(target_os = "linux")]
+            if !cfg!(mutant_child_rttime_unset)
+                && let Err(e) = summoner_sys::rttime::limit_this_process()
+            {
+                eprintln!(
+                    "[summoner-host] chain {}: no limit on a stuck realtime thread ({e})",
+                    c.key
+                );
+            }
             #[cfg(not(windows))]
             runecraft_ipc::bridge::set_time_constraint(period, period / 2, period);
             // Windows has no such policy (the call above does nothing there): its deadline class is one the thread
@@ -1080,6 +1106,8 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
     let r = &c.region;
     let mut done = r.ack().load(Ordering::Acquire);
     let mut woke = false;
+    #[cfg(target_os = "linux")]
+    let mut since_wait = Instant::now();
     let mut applied_routing = u64::MAX;
     let mut wg = crate::mach::ChainWorkgroup::new();
     loop {
@@ -1110,6 +1138,10 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
             }
             woke = false;
             for n in done + 1..=seq {
+                #[cfg(target_os = "linux")]
+                if !c.render {
+                    breathe(&mut since_wait);
+                }
                 process_seq(c, s, n);
             }
             done = seq;
@@ -1144,6 +1176,8 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
             applied_routing = routing;
         }
         // A parked chain, a render set and a chain on its own bell wait on their own seq, never on a hub.
+        #[cfg(target_os = "linux")]
+        let waiting = Instant::now();
         let waited = if c.render || routing & PARKED_BIT != 0 {
             r.seq_waker()
                 .wait(seq, Some(Instant::now() + Duration::from_millis(250)))
@@ -1161,6 +1195,11 @@ fn run_loop(c: &Chain, s: &mut Scratch) -> Vec<u64> {
                     .wait(seq, Some(Instant::now() + Duration::from_millis(250))),
             }
         };
+        // A wait that returns at once (its word had already changed) did not block: only a long one is a rest.
+        #[cfg(target_os = "linux")]
+        if waiting.elapsed() >= Duration::from_millis(1) {
+            since_wait = Instant::now();
+        }
         woke = match waited {
             Waited::Woken => true,
             Waited::TimedOut => false,
