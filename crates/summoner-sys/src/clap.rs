@@ -1003,7 +1003,7 @@ impl Drop for DynamicLib {
         {
             // SAFETY: `handle` is the non-null `LoadLibraryExW` handle owned exclusively by this `DynamicLib`.
             unsafe {
-                windows_sys::Win32::System::LibraryLoader::FreeLibrary(self.handle);
+                windows_sys::Win32::Foundation::FreeLibrary(self.handle);
             }
         }
     }
@@ -1223,9 +1223,10 @@ impl Module {
         #[cfg(windows)]
         let (handle, entry) = {
             use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Foundation::FreeLibrary;
             use windows_sys::Win32::System::LibraryLoader::{
-                FreeLibrary, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
-                LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+                GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+                LoadLibraryExW,
             };
             let wide: Vec<u16> = binary
                 .as_os_str()
@@ -1262,7 +1263,7 @@ impl Module {
             #[cfg(windows)]
             // SAFETY: freeing `handle` before returning the post-load STOP refusal.
             unsafe {
-                windows_sys::Win32::System::LibraryLoader::FreeLibrary(handle);
+                windows_sys::Win32::Foundation::FreeLibrary(handle);
             }
             return Err(stop);
         }
@@ -1278,7 +1279,7 @@ impl Module {
             #[cfg(windows)]
             // SAFETY: freeing `handle` on incompatible CLAP major version.
             unsafe {
-                windows_sys::Win32::System::LibraryLoader::FreeLibrary(handle);
+                windows_sys::Win32::Foundation::FreeLibrary(handle);
             }
             return Err(crate::Error::from(format!(
                 "incompatible CLAP version {}.{}.{}",
@@ -1301,7 +1302,7 @@ impl Module {
             #[cfg(windows)]
             // SAFETY: `init` returned false; free the library handle without calling `deinit`.
             unsafe {
-                windows_sys::Win32::System::LibraryLoader::FreeLibrary(handle);
+                windows_sys::Win32::Foundation::FreeLibrary(handle);
             }
             return Err(crate::Error::from("clap_entry.init returned false"));
         }
