@@ -163,19 +163,20 @@ pub mod desc {
 
         #[test]
         fn a_clap_ref_converts_to_a_slot_description_and_others_do_not() {
-            let r = PluginRef::clap(
-                "/lab/summoner-lab-clap.clap",
-                "org.summoner.lab.clap.gain",
-                "Summoner Lab CLAP Gain",
-            )
-            .unwrap();
+            // An absolute path of this platform.
+            let (clap, vst3) = if cfg!(windows) {
+                (r"C:\lab\summoner-lab-clap.clap", r"C:\lab\gain.vst3")
+            } else {
+                ("/lab/summoner-lab-clap.clap", "/lab/gain.vst3")
+            };
+            let r = PluginRef::clap(clap, "org.summoner.lab.clap.gain", "Summoner Lab CLAP Gain")
+                .unwrap();
             let d = of_ref(&r).expect("CLAP description");
-            assert_eq!(d.file, "/lab/summoner-lab-clap.clap");
+            assert_eq!(d.file, clap);
             assert_eq!(d.clap_id, "org.summoner.lab.clap.gain");
             assert_eq!(d.name, "Summoner Lab CLAP Gain");
 
-            let v = PluginRef::vst3("/lab/gain.vst3", "5341534c4c4142010000005000000000", "Gain")
-                .unwrap();
+            let v = PluginRef::vst3(vst3, "5341534c4c4142010000005000000000", "Gain").unwrap();
             assert!(of_ref(&v).is_none());
         }
     }
