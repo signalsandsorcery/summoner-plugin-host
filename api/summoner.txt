@@ -354,6 +354,7 @@ pub field summoner::supervisor::Config::program: std::path::PathBuf
 pub field summoner::supervisor::Config::reader_blob_budget: usize
 pub field summoner::supervisor::Config::render_suspect: core::time::Duration
 pub field summoner::supervisor::Config::request_param_edit_receipts: bool
+pub field summoner::supervisor::Config::rings_own_bells: bool
 pub field summoner::supervisor::Config::route: summoner::supervisor::RoutePref
 pub field summoner::supervisor::Config::sample_rate: f64
 pub field summoner::supervisor::Config::send_timeout: core::time::Duration
@@ -692,6 +693,7 @@ pub variant summoner::supervisor::DownReason::Incompatible {}
 pub variant summoner::supervisor::DownReason::PairMismatch
 pub variant summoner::supervisor::DownReason::Protocol
 pub variant summoner::supervisor::DownReason::Stall
+pub variant summoner::supervisor::DownReason::TooManyChains
 pub variant summoner::supervisor::DownReason::Usage
 pub variant summoner::supervisor::DownReason::Wedge
 pub variant summoner::supervisor::Event::Burst {}

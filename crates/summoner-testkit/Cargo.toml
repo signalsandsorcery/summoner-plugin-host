@@ -45,6 +45,11 @@ harness = false
 name = "offline_pass"
 harness = false
 
+# More live chains than Windows has waiter slots, and a render beside them.
+[[test]]
+name = "many_chains"
+harness = false
+
 # A save burst the child never answers.
 [[test]]
 name = "burst_unanswered"

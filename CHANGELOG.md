@@ -6,6 +6,11 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Fixed
 
+- Windows: a live chain past the 64th was never loaded, and only a line in the log said so. The application is now told, with
+  `Event::ChainDown` and the new `DownReason::TooManyChains`, and the chain loads as soon as there is room. A render's chains
+  no longer count.
+- Windows: up to 256 live chains, for an application that sets the new `Config::rings_own_bells` and rings its chains with
+  `ring_group_with`, and a host program of protocol 4.4. The chains past the 64th wait on their own bell.
 - `summoner::offline`: a host program that crashed while it loaded a plugin, or did not fit the library, was now and then
   reported as one that does not start. The pass now names the crash, or the versions that do not fit, every time.
 - Linux: a plugin that never returns from a realtime block no longer holds a core until the wedge detector acts. The host

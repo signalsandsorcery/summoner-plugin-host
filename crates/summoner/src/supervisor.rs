@@ -672,6 +672,11 @@ pub struct Config {
     pub child_id: String,
     /// Request correlated parameter edit receipts from a child which confirms support.
     pub request_param_edit_receipts: bool,
+    /// The application rings its chains with [`ring_group_with`](summoner_rt::rt::ring_group_with) and names those whose
+    /// link says [`own_bell`](ChainLink::own_bell). On Windows more than 64 live chains then play, with a host program that
+    /// takes them and with [`Config::request_param_edit_receipts`]. Off by default: such a chain rung with `ring_group`
+    /// alone would play late, so without this it is refused with [`DownReason::TooManyChains`].
+    pub rings_own_bells: bool,
     /// The supervisor's clock (the system clock by default; tests pass a manual one).
     pub clock: Arc<dyn Clock>,
     /// The supervisor's timer tick (250 ms).
@@ -759,6 +764,7 @@ impl Config {
             env: std::env::vars_os().collect(),
             child_id: "live".into(),
             request_param_edit_receipts: false,
+            rings_own_bells: false,
             clock: crate::clock::SystemClock::new(),
             tick: Duration::from_millis(250),
             backoff: [
@@ -1130,6 +1136,9 @@ pub enum DownReason {
     /// attributed, and no respawn: straight to the exhausted state until `plugin.restartHost` or a reopen. On the wire
     /// it reads `incompatible`, as a protocol mismatch does.
     PairMismatch,
+    /// Windows: the chain was not loaded, because the child already holds as many live chains as it takes: 64, or 256 with
+    /// [`Config::rings_own_bells`]. The child runs on, and the chain loads as soon as there is room.
+    TooManyChains,
 }
 
 /// Where the host program that fits this library comes from, for the two refusals of one that does not.
@@ -1151,6 +1160,7 @@ impl DownReason {
             DownReason::Incompatible { .. } => "incompatible",
             DownReason::Usage => "usage",
             DownReason::PairMismatch => "incompatible",
+            DownReason::TooManyChains => "tooManyChains",
         }
     }
 }
@@ -2509,10 +2519,25 @@ struct Chain {
     wired_bytes: u64,
     unwired_bytes: u64,
     /// Windows only: the chain thread's waiter slot on the child page's hubs, unique among the chains (the same slot
-    /// in every ring group, so an unpark into another group needs no new object).
+    /// in every ring group, so an unpark into another group needs no new object). None while it is not loaded, and for
+    /// a render chain, which holds none ([`RENDER_FAN_SLOT`]).
     #[cfg(windows)]
     fan_slot: Option<u8>,
+    /// Loaded without a waiter slot: its thread waits on its region's own bell, until it is loaded again.
+    own_bell: bool,
 }
+
+/// The live chains one child holds on Windows at most: the hubs' waiter slots, and past them chains on their own bell
+/// ([`codec::HelloReply::takes_own_bell`]). A bound on threads and rings, not a measured limit.
+#[cfg(windows)]
+const MAX_LIVE_CHAINS: usize = 256;
+
+/// The waiter slot a render chain's load names on Windows. The child's render threads wait on their own region's `seq`,
+/// never on a hub, so a render chain holds no slot: it names this one, whoever holds it (the slot's event is the same).
+/// Holding one each, the live chains and a render's chains together were at most
+/// [`FAN_SLOTS`](runecraft_ipc::bridge::FAN_SLOTS), and a render of 33 plugin tracks beside its live scene failed.
+#[cfg(windows)]
+const RENDER_FAN_SLOT: u8 = 0;
 
 /// The lowest waiter slot no other chain holds (`taken`), or None when all [`runecraft_ipc::bridge::FAN_SLOTS`]
 /// are held.
@@ -2542,6 +2567,8 @@ struct Child {
     finalize_render: bool,
     /// It tells the turns of a hand in its windows.
     hand_turns: bool,
+    /// It takes a chain that waits on its own bell.
+    own_bell: bool,
     /// When the unverified `hello` becomes a no-blame kill (the hello's send time + [`Config::hello_deadline`]).
     hello_by: Duration,
     /// The hello's send, in real time (the round trip is measured whatever the configured clock).
@@ -2935,6 +2962,7 @@ impl Supervisor {
             param_edit_receipts: false,
             finalize_render: false,
             hand_turns: false,
+            own_bell: false,
             hello_by: now + self.cfg.hello_deadline,
             hello_sent: std::time::Instant::now(),
             spawn_started,
@@ -2981,6 +3009,36 @@ impl Supervisor {
             .is_some_and(|c| !c.dead && (c.hello_ok || !WAIT_FOR_HELLO))
     }
 
+    /// Windows: the chains that found every waiter slot held load as the slots become free (a scene whose chains load
+    /// before the last scene's are unloaded). `--cfg mutant_waiting_never_loads`: they stay silent.
+    #[cfg(windows)]
+    fn load_waiting(&mut self) {
+        if !self.verified() || cfg!(mutant_waiting_never_loads) {
+            return;
+        }
+        let live = |c: &&Chain| c.spec.role != codec::Role::Render;
+        let held = self
+            .chains
+            .values()
+            .filter(|c| c.fan_slot.is_some() || c.own_bell);
+        let most = if self.child.as_ref().is_some_and(|c| c.own_bell) {
+            MAX_LIVE_CHAINS
+        } else {
+            usize::from(runecraft_ipc::bridge::FAN_SLOTS)
+        };
+        let free = most.saturating_sub(held.count());
+        let next: Vec<u64> = self
+            .chains
+            .iter()
+            .filter(|(_, c)| live(c) && c.fan_slot.is_none() && !c.own_bell)
+            .map(|(k, _)| *k)
+            .take(free)
+            .collect();
+        for k in next {
+            self.load_chain(k);
+        }
+    }
+
     fn load_chain(&mut self, key: u64) {
         let Some(ch) = self.chains.get_mut(&key) else {
             return;
@@ -3021,26 +3079,60 @@ impl Supervisor {
                 .filter(|(k, _)| **k != key)
                 .filter_map(|(_, c)| c.fan_slot);
             let stderr_tag = self.cfg.names.stderr;
-            let Some(slot) = free_fan_slot(taken) else {
-                runecraft_rt::safe_eprintln!(
-                    "{stderr_tag}: chain {key} is not loaded: every waiter slot of the child page is held \
-                     ({} chains)",
-                    runecraft_ipc::bridge::FAN_SLOTS
-                );
-                return;
+            let holds = spec.role != codec::Role::Render || cfg!(mutant_render_holds_a_slot);
+            let slot = if holds {
+                free_fan_slot(taken)
+            } else {
+                Some(RENDER_FAN_SLOT)
             };
+            // Every slot held: the chain waits on its own bell, when the child takes one. Its load then names no slot
+            // and carries no waiter event. Mutation `mutant_no_own_bell`: it is refused, as with an older child.
+            let others = self
+                .chains
+                .iter()
+                .filter(|(k, c)| **k != key && (c.fan_slot.is_some() || c.own_bell))
+                .count();
+            let own_bell = slot.is_none()
+                && others < MAX_LIVE_CHAINS
+                && self.child.as_ref().is_some_and(|c| c.own_bell)
+                && !cfg!(mutant_no_own_bell);
+            if let Some(ch) = self.chains.get_mut(&key) {
+                ch.own_bell = own_bell;
+            }
+            if slot.is_none() && !own_bell {
+                runecraft_rt::safe_eprintln!(
+                    "{stderr_tag}: chain {key} is not loaded: the child holds all the live chains it takes \
+                     ({others})"
+                );
+                // Told at once: a render waits for its chains, and a live one stays silent until a slot is free
+                // ([`Supervisor::load_waiting`]). `--cfg mutant_refusal_untold`: only the line above.
+                if let Some(ch) = self.chains.get_mut(&key) {
+                    ch.fan_slot = None;
+                }
+                if !cfg!(mutant_refusal_untold) {
+                    self.emit(Event::ChainDown {
+                        key,
+                        reason: DownReason::TooManyChains,
+                    });
+                }
+                return;
+            }
             let Some(c) = &self.child else { return };
-            match c.page.hub_waiter_objects(slot) {
-                Ok(objs) => region_objs.extend(objs),
-                Err(e) => {
-                    runecraft_rt::safe_eprintln!("{stderr_tag}: chain {key}'s waiter slot: {e}");
-                    return;
+            if let Some(slot) = slot {
+                match c.page.hub_waiter_objects(slot) {
+                    Ok(objs) => region_objs.extend(objs),
+                    Err(e) => {
+                        runecraft_rt::safe_eprintln!(
+                            "{stderr_tag}: chain {key}'s waiter slot: {e}"
+                        );
+                        return;
+                    }
                 }
             }
             if let Some(ch) = self.chains.get_mut(&key) {
-                ch.fan_slot = Some(slot);
+                ch.fan_slot = slot.filter(|_| holds);
             }
-            Some(slot)
+            slot
         };
         #[cfg(not(windows))]
         let fan_slot = None;
@@ -3457,6 +3549,7 @@ impl Supervisor {
                         unwired_bytes: 0,
                         #[cfg(windows)]
                         fan_slot: None,
+                        own_bell: false,
                     },
                 );
                 // Before the verified hello the table is updated and nothing is sent (as in a backoff).
@@ -3507,6 +3600,8 @@ impl Supervisor {
                         Vec::new(),
                         Pending::Receipt,
                     );
+                    #[cfg(windows)]
+                    self.load_waiting();
                 }
             }
             Command::SetState { key, state } => {
@@ -4730,7 +4825,7 @@ impl Supervisor {
     fn link_of(&self, key: u64) -> Option<Arc<ChainLink>> {
         let ch = self.chains.get(&key)?;
         let c = self.child.as_ref()?;
-        Some(Arc::new(ChainLink::new(
+        let mut link = ChainLink::new(
             ch.region.clone()?,
             c.page.clone(),
             ch.spec.group,
@@ -4738,7 +4833,9 @@ impl Supervisor {
             ch.spec.monitor,
             ch.latency,
             ch.spec.param_ids.clone(),
-        )))
+        );
+        link.own_bell = ch.own_bell;
+        Some(Arc::new(link))
     }
 
     fn replace_notices(&mut self, key: u64, notices: &[Vec<String>]) -> bool {
@@ -4865,6 +4962,9 @@ impl Supervisor {
                 m.confirms_param_edit_receipts(self.cfg.request_param_edit_receipts);
             c.finalize_render = m.finalize_render;
             c.hand_turns = m.tells_hand_turns();
+            // Mutation `mutant_own_bell_unasked`: also for an application that does not ring them.
+            c.own_bell =
+                m.takes_own_bell() && (self.cfg.rings_own_bells || cfg!(mutant_own_bell_unasked));
             self.counters
                 .child_hand_turns
                 .store(c.hand_turns, Ordering::Release);
@@ -6087,7 +6187,9 @@ impl Supervisor {
             let r = ch.region.as_ref().expect("region");
             r.ping().store(nonce, Ordering::Release);
             ch.wedge.ping = Some((nonce, now));
-            if ch.parked || ch.spec.role == codec::Role::Render {
+            // (Mutation `mutant_own_bell_pinged_at_the_hub`: a chain on its own bell never hears it.)
+            let own_bell = ch.own_bell && !cfg!(mutant_own_bell_pinged_at_the_hub);
+            if ch.parked || own_bell || ch.spec.role == codec::Role::Render {
                 let _ = r.seq_waker().wake();
             } else if let Some(p) = page {
                 let _ = p.hub_waker(ch.spec.group as usize).wake();
@@ -7321,6 +7423,7 @@ mod tests {
         assert_eq!(DownReason::Wedge.wire_word(), "wedge");
         assert_eq!(DownReason::Stall.wire_word(), "wedge");
         assert_eq!(DownReason::Protocol.wire_word(), "protocol");
+        assert_eq!(DownReason::TooManyChains.wire_word(), "tooManyChains");
         let i = DownReason::Incompatible {
             child_protocol: 2 << 16,
             host_protocol: ABI_VERSION,
