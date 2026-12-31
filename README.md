@@ -208,7 +208,11 @@ cargo test -p summoner-proto -p summoner-plugin -p summoner-rt -p summoner -p su
 ```
 
 `cargo test --workspace` also builds the crates that call the VST3 SDK, so it stops in `summoner-sys` until
-`cargo build-host` has fetched the SDK, as [above](#how-it-is-used). The tests that load the repository's own plug-in
+`cargo build-host` has fetched the SDK, as [above](#how-it-is-used). The tests compile in the one
+folder plug-ins may load from, so name this one first: `export SUMMONER_DEV_PLUGIN_ROOTS="$PWD"`. The whole workspace is
+for macOS: `summoner-format-au` calls Apple's AudioToolbox and builds nowhere else. On Linux test the host with
+`cargo test -p summoner-host -p summoner-sys --features summoner-host/test-hooks,summoner-proc/test-hooks`.
+The tests that load the repository's own plug-in
 fixtures need those built too, with CMake and Ninja: `tools/build-plugins.sh --fetch`, which on macOS also needs
 `SUMMONER_AU_SDK_CACHE`. The [workflow](.github/workflows/ci.yml) shows every command.
 
