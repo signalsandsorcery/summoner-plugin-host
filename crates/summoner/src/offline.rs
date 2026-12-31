@@ -400,12 +400,15 @@ impl Host {
         }
     }
 
-    fn waits_to_respawn(&self) -> bool {
+    /// Whether the host program could not be started: the supervisor waits for its next try, or gave up, and no program
+    /// ever ran. The state alone does not say it: a death sets it before its first event is sent.
+    fn never_started(&self) -> bool {
         self.0.as_ref().is_some_and(|bridge| {
+            let counters = bridge.counters();
             matches!(
-                bridge.counters().child_state(),
+                counters.child_state(),
                 ChildState::Backoff | ChildState::Exhausted
-            )
+            ) && counters.child_pid() == 0
         })
     }
 
@@ -681,9 +684,9 @@ fn ready(
                     return Err(OfflineError::HostLost(why));
                 }
             }
-            // A host program that died says so in an event; one that could not even be started waits for its next try.
+            // A host program that ran and died says so in an event; one that could not even be started sends none.
             Err(RecvTimeoutError::Timeout) => {
-                if host.waits_to_respawn() {
+                if host.never_started() {
                     return Err(OfflineError::Start("its program does not start".into()));
                 }
             }

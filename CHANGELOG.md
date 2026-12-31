@@ -6,6 +6,8 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Fixed
 
+- `summoner::offline`: a host program that crashed while it loaded a plugin, or did not fit the library, was now and then
+  reported as one that does not start. The pass now names the crash, or the versions that do not fit, every time.
 - Linux: a plugin that never returns from a realtime block no longer holds a core until the wedge detector acts. The host
   program limits its realtime threads to at most half a second of CPU without blocking (`RLIMIT_RTTIME`), so the kernel ends it
   and the application recovers as from any crash. A chain that is only behind is not affected. The application's own
