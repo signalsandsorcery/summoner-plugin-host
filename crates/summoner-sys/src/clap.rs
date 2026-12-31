@@ -8,11 +8,22 @@ use crate::bundle::{Bundle, Format, LoadCheck};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io;
-#[cfg(any(target_os = "linux", windows))]
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+// Each system's file holds the same four: `bundle_executable`, `check_file`, `open` and `close`, over its own `Handle`.
+#[cfg(target_os = "linux")]
+#[path = "clap/linux.rs"]
+mod os;
+#[cfg(target_os = "macos")]
+#[path = "clap/macos.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "clap/windows.rs"]
+mod os;
+#[cfg(unix)]
+mod unix;
 
 // ---------------------------------------------------------------------------
 // Clean-room MIT CLAP 1.2 C ABI
@@ -973,10 +984,7 @@ impl Drop for ModuleBacking {
 }
 
 struct DynamicLib {
-    #[cfg(unix)]
-    handle: *mut c_void,
-    #[cfg(windows)]
-    handle: windows_sys::Win32::Foundation::HMODULE,
+    handle: os::Handle,
     entry: *const clap_plugin_entry_t,
 }
 
@@ -992,20 +1000,8 @@ impl Drop for DynamicLib {
             // SAFETY: paired one-to-one with the successful `init` in `open_dynamic`.
             unsafe { deinit() };
         }
-        #[cfg(unix)]
-        {
-            // SAFETY: `handle` is the non-null `dlopen` handle owned exclusively by this `DynamicLib`.
-            unsafe {
-                libc::dlclose(self.handle);
-            }
-        }
-        #[cfg(windows)]
-        {
-            // SAFETY: `handle` is the non-null `LoadLibraryExW` handle owned exclusively by this `DynamicLib`.
-            unsafe {
-                windows_sys::Win32::Foundation::FreeLibrary(self.handle);
-            }
-        }
+        // SAFETY: `handle` came from `os::open` and is owned exclusively by this `DynamicLib`.
+        unsafe { os::close(self.handle) };
     }
 }
 
@@ -1015,46 +1011,7 @@ fn resolve_binary(bundle: &Path) -> Result<PathBuf, crate::Error> {
     if bundle.is_file() {
         return Ok(bundle.to_path_buf());
     }
-    #[cfg(target_os = "macos")]
-    {
-        let dir = bundle.join("Contents/MacOS");
-        let files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .map_err(|e| crate::Error::from(format!("{}: {e}", dir.display())))?
-            .filter_map(Result::ok)
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .map(|e| e.path())
-            .collect();
-        match files.as_slice() {
-            [one] => Ok(one.clone()),
-            _ => Err(crate::Error::from(format!(
-                "{}: {} executables, not one",
-                dir.display(),
-                files.len()
-            ))),
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let stem = bundle
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| crate::Error::from("CLAP bundle has no executable name"))?;
-        let dir = bundle.join("Contents/x86_64-linux");
-        let so = dir.join(format!("{stem}.so"));
-        if so.is_file() {
-            Ok(so)
-        } else {
-            Ok(dir.join(stem))
-        }
-    }
-    #[cfg(windows)]
-    {
-        let name = bundle
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| crate::Error::from("CLAP bundle has no executable name"))?;
-        Ok(bundle.join("Contents").join("x86_64-win").join(name))
-    }
+    os::bundle_executable(bundle)
 }
 
 /// Checks a CLAP bundle or flat shared library's architecture header before loading it (Linux ELF / Windows PE).
@@ -1068,84 +1025,7 @@ pub fn check_executable(bundle: &Bundle) -> io::Result<()> {
     }
     let exe = resolve_binary(bundle.path())
         .map_err(|e| io::Error::new(io::ErrorKind::NotFound, e.to_string()))?;
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(if cfg!(mutant_elf_check_any_file) {
-                0
-            } else {
-                libc::O_NONBLOCK
-            })
-            .open(&exe)?;
-        if !cfg!(mutant_elf_check_any_file) && !file.metadata()?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the executable is not a regular file; nothing read",
-            ));
-        }
-        let mut head = [0u8; 20];
-        file.read_exact(&mut head)?;
-        let e_type = u16::from_le_bytes([head[16], head[17]]);
-        let e_machine = u16::from_le_bytes([head[18], head[19]]);
-        let ok = head[..7] == *b"\x7fELF\x02\x01\x01"
-            && (cfg!(mutant_elf_any_type) || e_type == 3)
-            && (cfg!(mutant_elf_any_machine) || e_machine == 62);
-        if !ok {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "not a little-endian x86-64 ELF shared object; nothing loaded",
-            ));
-        }
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        let mut head = Vec::with_capacity(4096);
-        std::fs::File::open(&exe)?
-            .take(4096)
-            .read_to_end(&mut head)?;
-        let u16_at = |at: usize| -> Option<u16> {
-            Some(u16::from_le_bytes(head.get(at..at + 2)?.try_into().ok()?))
-        };
-        let u32_at = |at: usize| -> Option<u32> {
-            Some(u32::from_le_bytes(head.get(at..at + 4)?.try_into().ok()?))
-        };
-        let ok = (|| -> Option<bool> {
-            if head.get(..2)? != b"MZ" {
-                return Some(false);
-            }
-            let pe = usize::try_from(u32_at(0x3c)?).ok()?;
-            if head.get(pe..pe + 4)? != b"PE\0\0" {
-                return Some(false);
-            }
-            let machine = u16_at(pe + 4)?;
-            let characteristics = u16_at(pe + 22)?;
-            let magic = u16_at(pe + 24)?;
-            Some(
-                (cfg!(mutant_pe_any_machine) || machine == 0x8664)
-                    && (cfg!(mutant_pe_any_type) || characteristics & 0x2000 != 0)
-                    && magic == 0x20b,
-            )
-        })()
-        .unwrap_or(false);
-        if !ok {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "not an x86-64 DLL in the 64-bit PE format; nothing loaded",
-            ));
-        }
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = exe;
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "macOS checks Mach-O headers in summoner-probe::macho",
-        ))
-    }
+    os::check_file(&exe)
 }
 
 /// A loaded CLAP module (`.clap` bundle/library or static in-process `clap_entry` table).
@@ -1185,102 +1065,20 @@ impl Module {
         .map_err(|_| crate::Error::from("CLAP path contains NUL"))?;
 
         let check = LoadCheck::begin()?;
-        #[cfg(unix)]
-        let (handle, entry) = {
-            use std::os::unix::ffi::OsStrExt;
-            let bin_cstr = CString::new(binary.as_os_str().as_bytes())
-                .map_err(|_| crate::Error::from("CLAP binary path contains NUL"))?;
-            // SAFETY: `bin_cstr` is a valid NUL-terminated path inside the checked bundle; `RTLD_NOW | RTLD_LOCAL`
-            // keeps symbols isolated from the host process.
-            let h = unsafe { libc::dlopen(bin_cstr.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-            if h.is_null() {
-                // SAFETY: `dlerror` returns a thread-local C string (or null) after a failed `dlopen`.
-                let msg = unsafe {
-                    let p = libc::dlerror();
-                    if p.is_null() {
-                        "dlopen failed".to_string()
-                    } else {
-                        CStr::from_ptr(p).to_string_lossy().into_owned()
-                    }
-                };
-                return Err(crate::Error::from(format!(
-                    "could not load {}: {msg}",
-                    binary.display()
-                )));
-            }
-            // SAFETY: `h` is a live `dlopen` handle and `c"clap_entry"` is NUL-terminated.
-            let sym = unsafe { libc::dlsym(h, c"clap_entry".as_ptr()) };
-            if sym.is_null() {
-                // SAFETY: closing the `dlopen` handle opened immediately above on symbol lookup failure.
-                unsafe {
-                    libc::dlclose(h);
-                }
-                return Err(crate::Error::from("missing clap_entry symbol"));
-            }
-            (h, sym.cast::<clap_plugin_entry_t>())
-        };
-
-        #[cfg(windows)]
-        let (handle, entry) = {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::Foundation::FreeLibrary;
-            use windows_sys::Win32::System::LibraryLoader::{
-                GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
-                LoadLibraryExW,
-            };
-            let wide: Vec<u16> = binary
-                .as_os_str()
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
-            let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
-            // SAFETY: `wide` is a valid NUL-terminated UTF-16 path inside the checked bundle.
-            let h = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), flags) };
-            if h.is_null() {
-                return Err(crate::Error::from(format!(
-                    "LoadLibraryExW failed for {}",
-                    binary.display()
-                )));
-            }
-            // SAFETY: `h` is a live module handle and `c"clap_entry"` is NUL-terminated ASCII.
-            let sym = unsafe { GetProcAddress(h, c"clap_entry".as_ptr().cast()) };
-            let Some(sym) = sym else {
-                // SAFETY: freeing `h` opened above on missing symbol.
-                unsafe {
-                    FreeLibrary(h);
-                }
-                return Err(crate::Error::from("missing clap_entry symbol"));
-            };
-            (h, (sym as usize as *const clap_plugin_entry_t))
-        };
+        let (handle, entry) = os::open(&binary)?;
+        let entry = entry.cast::<clap_plugin_entry_t>();
 
         if let Err(stop) = check.finish(bundle) {
-            #[cfg(unix)]
             // SAFETY: closing `handle` before returning the post-load STOP refusal.
-            unsafe {
-                libc::dlclose(handle);
-            }
-            #[cfg(windows)]
-            // SAFETY: freeing `handle` before returning the post-load STOP refusal.
-            unsafe {
-                windows_sys::Win32::Foundation::FreeLibrary(handle);
-            }
+            unsafe { os::close(handle) };
             return Err(stop);
         }
 
         // SAFETY: `entry` points to the module's exported `clap_plugin_entry_t`.
         let ver = unsafe { (*entry).clap_version };
         if !clap_version_is_compatible(ver) {
-            #[cfg(unix)]
             // SAFETY: closing `handle` on incompatible CLAP major version.
-            unsafe {
-                libc::dlclose(handle);
-            }
-            #[cfg(windows)]
-            // SAFETY: freeing `handle` on incompatible CLAP major version.
-            unsafe {
-                windows_sys::Win32::Foundation::FreeLibrary(handle);
-            }
+            unsafe { os::close(handle) };
             return Err(crate::Error::from(format!(
                 "incompatible CLAP version {}.{}.{}",
                 ver.major, ver.minor, ver.revision
@@ -1294,16 +1092,8 @@ impl Module {
             }
         };
         if !entry_init_ok {
-            #[cfg(unix)]
             // SAFETY: `init` returned false, so `deinit` must NOT be called; close the library handle.
-            unsafe {
-                libc::dlclose(handle);
-            }
-            #[cfg(windows)]
-            // SAFETY: `init` returned false; free the library handle without calling `deinit`.
-            unsafe {
-                windows_sys::Win32::Foundation::FreeLibrary(handle);
-            }
+            unsafe { os::close(handle) };
             return Err(crate::Error::from("clap_entry.init returned false"));
         }
 
