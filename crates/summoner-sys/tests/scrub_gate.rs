@@ -112,6 +112,7 @@ const WORDS: [&[&str]; 10] = [
 #[test]
 fn the_crates_carry_no_review_label() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root_license = std::fs::read(repo.join("LICENSE")).expect("root LICENSE");
     let out = Command::new("git")
         .arg("-C")
         .arg(&repo)
@@ -138,6 +139,9 @@ fn the_crates_carry_no_review_label() {
         let Ok(body) = std::fs::read(repo.join(&f)) else {
             continue;
         };
+        if f.ends_with("/LICENSE") && body == root_license {
+            continue;
+        }
         for (i, line) in String::from_utf8_lossy(&body).lines().enumerate() {
             if let Some(t) = label(line) {
                 bad.push(format!("{f}:{} ({t})", i + 1));
