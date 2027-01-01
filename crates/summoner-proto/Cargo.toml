@@ -6,10 +6,11 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/summoner-proto"
 publish.workspace = true
 readme = "README.md"
 categories = ["multimedia::audio"]
-keywords = ["audio", "plugin", "vst3", "au"]
+keywords = ["signals-and-sorcery", "audio", "plugin", "vst3", "au"]
 
 [dependencies]
 # The log contract the codec checks a log.set word and a correlation id against (levels, the corr grammar).
