@@ -839,7 +839,7 @@ impl ChainSide {
 /// (counted, `bypassMisaligned`); the line is resized only at the next prepare, never while in use.
 #[derive(Clone, Debug)]
 pub struct DelayLine {
-    buf: Vec<f32>,
+    buf: Box<[f32]>,
     channels: usize,
     len: usize,
     cap: usize,
@@ -847,13 +847,12 @@ pub struct DelayLine {
 }
 
 impl DelayLine {
-    /// On the main thread (allocates).
-    #[allow(clippy::disallowed_methods)]
+    /// On the main thread (allocates). Every page is resident, so the chain thread's first lap faults none in.
     pub fn new(channels: usize, latency: usize, max_frames: usize) -> DelayLine {
         let cap = latency.max(DELAY_MIN_CAPACITY);
         let len = cap + max_frames.max(1);
         DelayLine {
-            buf: vec![0.0; channels.max(1) * len],
+            buf: runecraft_rt::os::prefaulted(0.0f32, channels.max(1) * len),
             channels: channels.max(1),
             len,
             cap,

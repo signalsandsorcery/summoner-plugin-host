@@ -125,8 +125,8 @@ fn the_hello_claims_3_7_and_param_set_is_answered() {
     let mut rig = Rig::start("param-set-claim");
     let claimed = rig.bridge.counters().child_protocol();
     assert!(
-        claimed >> 16 == 4,
-        "the child's hello says 4.x, which carries 3.7's param.set: {claimed:#x}"
+        claimed >> 16 == 5,
+        "the child's hello says 5.x, which carries 3.7's param.set: {claimed:#x}"
     );
     load(
         &mut rig,

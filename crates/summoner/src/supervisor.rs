@@ -3721,7 +3721,7 @@ impl Supervisor {
                     .chains
                     .get(&key)
                     .is_some_and(|c| c.spec.role == codec::Role::Render);
-                // every verified 4.x child takes kind 25 (its gate went with the wired-memory one).
+                // every verified 5.x child takes kind 25 (its gate went with the wired-memory one).
                 if !render {
                     self.emit(Event::PreparedFresh {
                         slots: Vec::new(),
@@ -6952,12 +6952,12 @@ mod tests {
     /// The same major is compatible whatever the minor (minors are additive); another major is not.
     #[test]
     fn the_hello_check_compares_the_protocol_major_only() {
-        assert_eq!(ABI_VERSION >> 16, 4, "the host speaks 4.x");
-        for ok in [4 << 16, 4 << 16 | 1, 4 << 16 | 7, 4 << 16 | 0xffff] {
+        assert_eq!(ABI_VERSION >> 16, 5, "the host speaks 5.x");
+        for ok in [5 << 16, 5 << 16 | 1, 5 << 16 | 7, 5 << 16 | 0xffff] {
             assert!(hello_compatible(ok), "{ok:#x}");
         }
-        // A 3.x child is another major: refused (no 3.x path in protocol 4.0).
-        for bad in [0, 1, 2 << 16, 3 << 16, 3 << 16 | 8, 5 << 16, u32::MAX] {
+        // A 4.x child is another major: its region has other bytes.
+        for bad in [0, 1, 3 << 16 | 8, 4 << 16, 4 << 16 | 4, 6 << 16, u32::MAX] {
             assert!(!hello_compatible(bad), "{bad:#x}");
         }
     }

@@ -691,38 +691,36 @@ pub struct HelloReply {
     pub own_bell: bool,
 }
 
-/// 4.2 negotiates optional processor receipts on the control channel without changing the shared region.
-pub const PARAM_EDIT_RECEIPTS_PROTOCOL: u32 = (4 << 16) | 2;
+/// Since this protocol (4.2 before it) optional processor receipts are negotiated on the control channel.
+pub const PARAM_EDIT_RECEIPTS_PROTOCOL: u32 = 5 << 16;
 
-/// 4.3 adds the turns of a hand in a plugin's window to `state.generations`, all of them optional fields: the shared
-/// region is unchanged, an older host application ignores them, and an older child's absence reads as none.
-pub const HAND_TURNS_PROTOCOL: u32 = (4 << 16) | 3;
+/// Since this protocol (4.3 before it) `state.generations` carries the turns of a hand in a plugin's window, all of them
+/// optional fields: a child that does not count them leaves them out, which reads as none.
+pub const HAND_TURNS_PROTOCOL: u32 = 5 << 16;
 
-/// 4.4 adds the live chain that waits on its region's own `seq` bell (Windows only): the shared region and the child
-/// page are unchanged, an older host application never loads one, and an older child's absence reads as none.
-pub const OWN_BELL_PROTOCOL: u32 = (4 << 16) | 4;
+/// Since this protocol (4.4 before it) a live chain can wait on its region's own `seq` bell (Windows only). A child that
+/// does not say so is never given one.
+pub const OWN_BELL_PROTOCOL: u32 = 5 << 16;
 
 impl HelloReply {
-    /// True when this child takes a chain that waits on its own bell, as a compatible 4.4 or later peer.
+    /// Whether this child speaks `since` or a later minor of the same major.
+    fn speaks(&self, since: u32) -> bool {
+        self.protocol >> 16 == since >> 16 && self.protocol >= since
+    }
+
+    /// True when this child takes a chain that waits on its own bell, as a compatible peer.
     pub fn takes_own_bell(&self) -> bool {
-        self.own_bell
-            && self.protocol >> 16 == OWN_BELL_PROTOCOL >> 16
-            && (self.protocol & 0xffff) >= (OWN_BELL_PROTOCOL & 0xffff)
+        self.own_bell && self.speaks(OWN_BELL_PROTOCOL)
     }
 
-    /// True when this child tells the turns of a hand ([`GenEntry::turns`]), as a compatible 4.3 or later peer.
+    /// True when this child tells the turns of a hand ([`GenEntry::turns`]), as a compatible peer.
     pub fn tells_hand_turns(&self) -> bool {
-        self.hand_turns
-            && self.protocol >> 16 == HAND_TURNS_PROTOCOL >> 16
-            && (self.protocol & 0xffff) >= (HAND_TURNS_PROTOCOL & 0xffff)
+        self.hand_turns && self.speaks(HAND_TURNS_PROTOCOL)
     }
 
-    /// True for a mutually requested, confirmed capability on a compatible 4.2 or later peer.
+    /// True for a mutually requested, confirmed capability on a compatible peer.
     pub fn confirms_param_edit_receipts(&self, requested: bool) -> bool {
-        requested
-            && self.param_edit_receipts
-            && self.protocol >> 16 == PARAM_EDIT_RECEIPTS_PROTOCOL >> 16
-            && (self.protocol & 0xffff) >= (PARAM_EDIT_RECEIPTS_PROTOCOL & 0xffff)
+        requested && self.param_edit_receipts && self.speaks(PARAM_EDIT_RECEIPTS_PROTOCOL)
     }
 }
 
@@ -2836,11 +2834,11 @@ mod tests {
         assert_eq!(old.fan_slot, None);
     }
 
-    /// The turns of a hand (4.3) are optional both ways: an older child's bytes read as none, an older application reads
+    /// The turns of a hand are optional both ways: an older child's bytes read as none, an older application reads
     /// a newer child's bytes as it always did, and a slot with no turn writes the bytes it always wrote.
     #[test]
     fn the_turns_of_a_hand_are_additive_both_ways() {
-        // What an application from before 4.3 reads.
+        // What an application that does not know them reads.
         #[derive(Debug, Default, PartialEq, Deserialize)]
         #[serde(rename_all = "camelCase", default)]
         struct OldEntry {
@@ -2867,42 +2865,44 @@ mod tests {
                 .unwrap();
         assert_eq!(from_old, GenEntry::new(7, 1, 9, true));
         // The reply claims them by its flag and its protocol together.
-        let mut r: HelloReply = serde_json::from_str(r#"{"pid":1,"protocol":262146}"#).unwrap();
+        let mut r: HelloReply = serde_json::from_str(r#"{"pid":1,"protocol":262148}"#).unwrap();
         assert!(!r.tells_hand_turns());
         r.hand_turns = true;
-        assert!(!r.tells_hand_turns(), "4.2");
+        assert!(!r.tells_hand_turns(), "4.4, another major");
         r.protocol = HAND_TURNS_PROTOCOL;
         assert!(r.tells_hand_turns());
         assert_eq!(r.protocol >> 16, crate::layout::ABI_VERSION >> 16);
         r.protocol = 5 << 16 | 3;
+        assert!(r.tells_hand_turns(), "a later minor");
+        r.protocol = 6 << 16;
         assert!(!r.tells_hand_turns());
         // The own bell the same way, and an older line keeps its bytes.
         assert!(!serde_json::to_string(&r).unwrap().contains("ownBell"));
         r.own_bell = true;
-        r.protocol = HAND_TURNS_PROTOCOL;
-        assert!(!r.takes_own_bell(), "4.3");
+        r.protocol = 4 << 16 | 4;
+        assert!(!r.takes_own_bell(), "4.4, another major");
         r.protocol = OWN_BELL_PROTOCOL;
         assert!(r.takes_own_bell() && r.tells_hand_turns());
-        r.protocol = 5 << 16 | 4;
+        r.protocol = 6 << 16;
         assert!(!r.takes_own_bell());
     }
 
     #[test]
     fn param_receipts_require_both_peers_and_the_additive_revision() {
         let mut offer: Hello = parse_meta(br#"{"childId":"live","fds":1}"#).unwrap();
-        let mut reply: HelloReply = parse_meta(br#"{"protocol":262145}"#).unwrap();
+        let mut reply: HelloReply = parse_meta(br#"{"protocol":262148}"#).unwrap();
         assert!(!reply.confirms_param_edit_receipts(offer.param_edit_receipts));
         offer.param_edit_receipts = true;
         assert!(
             !reply.confirms_param_edit_receipts(offer.param_edit_receipts),
-            "old Windows child"
+            "an older child"
         );
         reply.param_edit_receipts = true;
         assert!(
             !reply.confirms_param_edit_receipts(offer.param_edit_receipts),
-            "4.1 cannot enable it"
+            "4.4, another major, cannot enable it"
         );
-        reply.protocol = (4 << 16) | 2;
+        reply.protocol = PARAM_EDIT_RECEIPTS_PROTOCOL;
         assert!(reply.confirms_param_edit_receipts(offer.param_edit_receipts));
         offer.param_edit_receipts = false;
         assert!(
@@ -2910,7 +2910,7 @@ mod tests {
             "old supervisor"
         );
         offer.param_edit_receipts = true;
-        reply.protocol = 5 << 16;
+        reply.protocol = 6 << 16;
         assert!(
             !reply.confirms_param_edit_receipts(offer.param_edit_receipts),
             "different major"

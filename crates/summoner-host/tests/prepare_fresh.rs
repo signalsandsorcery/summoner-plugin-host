@@ -51,8 +51,8 @@ fn a_fresh_prepare_clears_a_render_sets_tail_and_answers_ok() {
     let mut rig = Rig::start("prepare-fresh");
     assert_eq!(
         rig.bridge.counters().child_protocol(),
-        4 << 16,
-        "the hello claims 4.0, which carries 3.8's kind 25"
+        5 << 16,
+        "the hello claims 5.0, which carries 3.8's kind 25"
     );
     let mut sp =
         spec(&[r#"{"format":"fake","fake":{"name":"echo","echo":"64","feedback":"0.5"}}"#]);
