@@ -163,7 +163,7 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   knob); `summoner-scan` is a dev-dependency of `summoner-testkit`. Its mutants, `mutant_fake_scan_kill_exits_zero`
   and `mutant_fake_scan_ignores_pipes`, each turn it red on Windows.
 
-## Unreleased
+## Between 0.4.1 and 0.4.2
 
 ### Added
 
