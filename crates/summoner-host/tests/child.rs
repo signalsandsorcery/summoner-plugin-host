@@ -296,7 +296,15 @@ fn latency_later_run(recorded: bool) -> usize {
     let log = dir.join("fswatch.log");
     let counters = dir.join("counters.txt");
     let mut cfg = Config::new(child_bin(), SR, crate::common::state_hasher());
-    cfg.args = vec!["--counters".into(), counters.clone().into()];
+    // The processor stays out this long, which is three blocks at real time: one of them passes its bypass signal unless
+    // this driver leaves a gap of that length. Without it the cycle can fit between two blocks.
+    let hold = Duration::from_millis(4);
+    cfg.args = vec![
+        "--counters".into(),
+        counters.clone().into(),
+        "--test-cycle-hold-ms".into(),
+        hold.as_millis().to_string().into(),
+    ];
     if recorded {
         cfg.env
             .push(("DYLD_INSERT_LIBRARIES".into(), fswatch.clone().into()));
@@ -434,7 +442,8 @@ fn latency_later_run(recorded: bool) -> usize {
     // (the handover's deadline path: no block began on the chain thread within the take bound, ~5.3 ms at B = 64)
     // is legitimate only when this driver itself left such a gap, as a loaded machine's scheduler can; it is
     // accepted then and only then, and a forced take has no bypassed block. Without the gap a forced take is a
-    // fault and fails here. Either way the latency and the event order (above) and the output's shape (below) hold.
+    // fault and fails here. In the same way a clean one has no bypassed block only when this driver left a gap as long
+    // as the processor was held out. Either way the latency and the event order (above) and the output's shape (below) hold.
     let deadline_path = longest_span >= bound;
     println!(
         "handover: forced {forced}, longest driver span {longest_span:?} (take bound {bound:?}), bypassed {bypassed_blocks}"
@@ -446,8 +455,8 @@ fn latency_later_run(recorded: bool) -> usize {
         );
     } else {
         assert!(
-            bypassed_blocks > 0,
-            "slot.reactivated: the slot passed its bypass signal (ST_BYPASSED): {reactivated:?} (latency, bypassed, forced, abandoned)"
+            bypassed_blocks > 0 || longest_span >= hold,
+            "slot.reactivated: the slot passed its bypass signal (ST_BYPASSED): {reactivated:?} (latency, bypassed, forced, abandoned; longest span {longest_span:?}, held {hold:?})"
         );
     }
 
