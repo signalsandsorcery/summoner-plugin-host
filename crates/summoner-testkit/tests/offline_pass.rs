@@ -190,15 +190,20 @@ fn a_block_the_chain_cannot_carry_leaves_nothing_behind() {
 }
 
 fn an_old_host_program_is_refused_before_any_work() {
-    let old = (3u32 << 16 | 9).to_string();
-    let why = refused(&["--hello-protocol", &old], spec(r#""gain":"1""#, B));
-    assert!(
-        matches!(
-            why,
-            OfflineError::HostTooOld | OfflineError::HostLost(DownReason::Incompatible { .. })
-        ),
-        "{why:?}"
-    );
+    // The last protocol with another region, and one from long before it.
+    for old in [4u32 << 16 | 4, 3 << 16 | 9] {
+        let why = refused(
+            &["--hello-protocol", &old.to_string()],
+            spec(r#""gain":"1""#, B),
+        );
+        assert!(
+            matches!(
+                why,
+                OfflineError::HostTooOld | OfflineError::HostLost(DownReason::Incompatible { .. })
+            ),
+            "{why:?}"
+        );
+    }
     // The same protocol, without the word that it can judge a pass.
     let same = summoner_proto::layout::ABI_VERSION.to_string();
     let why = refused(&["--hello-protocol", &same], spec(r#""gain":"1""#, B));

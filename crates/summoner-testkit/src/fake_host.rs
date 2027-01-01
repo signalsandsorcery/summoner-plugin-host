@@ -1563,29 +1563,13 @@ fn reader_thread(
                         HelloScript::Protocol(p) => p,
                         _ => sh.opts.hello_protocol.unwrap_or(ABI_VERSION),
                     };
-                    // *(protocol 4.2)* The double accepts parameter-edit receipts when offered and it speaks the
-                    // current protocol (a scripted or `--hello-protocol` double is an older child: no receipts), and then
-                    // claims the 4.2 revision that carries them (the shared region is unchanged).
+                    // The double accepts parameter-edit receipts when offered and it speaks the current protocol (a
+                    // scripted or `--hello-protocol` double is an older child: no receipts).
                     let receipts = m.param_edit_receipts
                         && sh.opts.hello_protocol.is_none()
                         && !matches!(script, HelloScript::Protocol(_));
-                    let protocol = if receipts {
-                        protocol.max(codec::PARAM_EDIT_RECEIPTS_PROTOCOL)
-                    } else {
-                        protocol
-                    };
                     let hands = receipts && sh.opts.hand_turns.is_some();
-                    let protocol = if hands {
-                        protocol.max(codec::HAND_TURNS_PROTOCOL)
-                    } else {
-                        protocol
-                    };
                     let own_bell = cfg!(windows) && receipts && !sh.opts.no_own_bell;
-                    let protocol = if own_bell {
-                        protocol.max(codec::OWN_BELL_PROTOCOL)
-                    } else {
-                        protocol
-                    };
                     sh.receipts.store(receipts, Ordering::SeqCst);
                     sh.said.store(protocol, Ordering::SeqCst);
                     // a 3.6 double wires its page in place and reports it, as the plugin-host child does.

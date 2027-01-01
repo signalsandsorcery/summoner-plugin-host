@@ -10,7 +10,9 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
   `Event::ChainDown` and the new `DownReason::TooManyChains`, and the chain loads as soon as there is room. A render's chains
   no longer count.
 - Windows: up to 256 live chains, for an application that sets the new `Config::rings_own_bells` and rings its chains with
-  `ring_group_with`, and a host program of protocol 4.4. The chains past the 64th wait on their own bell.
+  `ring_group_with`, and a host program of this version. The chains past the 64th wait on their own bell.
+- The delay line of a bypassed plug-in with latency is in memory before its first block. Its first lap used to fault its pages in
+  on the audio thread.
 - `summoner::offline`: a host program that crashed while it loaded a plugin, or did not fit the library, was now and then
   reported as one that does not start. The pass now names the crash, or the versions that do not fit, every time.
 - Linux: a plugin that never returns from a realtime block no longer holds a core until the wedge detector acts. The host
@@ -32,8 +34,9 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Changed
 
-- The shared memory between the library and the host program has another layout. Ship both from the same version: a chain does
-  not load with a host program of 0.4.3.
+- Protocol 5.0: the shared memory between the library and the host program has another layout. Ship both from the same version.
+  A host program of 0.4.3 (protocol 4) is refused when it starts, with `DownReason::Incompatible` and a line that names both
+  versions. Everything that 4.1 to 4.4 added is part of 5.0.
 - `summoner-proto`: `Geometry` has a new field, `aux_in_channels`, and `PluginKey` a new variant, `Clap`. Code that writes
   out the one or matches every one of the other has to name it.
 

@@ -8,10 +8,12 @@ pub type Writer = Arc<Mutex<transport::Tx>>;
 
 /// The protocol this child CLAIMS at `hello` (`major << 16 | minor`): the child's own statement of what it implements,
 /// never the pinned summoner-proto's `ABI_VERSION` (a pin move alone must not make the child claim a minor whose
-/// behaviour it lacks, because the host application gates on the claim). 4.0 = a slot is a `PluginRef`
+/// behaviour it lacks, because the host application gates on the claim). 5.0 = the region
+/// with 16 channels, a second input, note expressions, SysEx and a frame for each parameter change; everything below is
+/// part of it. 4.0 = a slot is a `PluginRef`
 /// (`SlotDesc.plugin`: a VST3 class by id, an AU entry by codes, the test double's knobs), the scan reports raw
 /// `ScanClass` facts, and `hello` carries no toolkit name; every 3.x item below is part of 4.0, 3.9 and 3.10's slot
-/// notices included. The host application speaks only 4.x (each side refuses the other major). 3.9 = `SlotInfo.notices`
+/// notices included. The host application speaks only its own major (each side refuses the other major). 3.9 = `SlotInfo.notices`
 /// and `chain.prepared`'s per-slot notices ([`summoner_proc::Plugin::notices`]: an AU instrument that refused its
 /// inputs names `inputsRefused`); nothing is gated on it (child to host application only). 3.10 adds an optional
 /// complete notice snapshot to fresh-prepare completions, with explicit empty distinct from unknown. host/tests/au.rs
@@ -30,10 +32,10 @@ pub type Writer = Arc<Mutex<transport::Tx>>;
 /// `kAudioUnitProperty_OfflineRender` on a render set's AU slot; the host application sends AU slots only at 3.5 or
 /// later. host/tests/au.rs's `the_hello_claims_3_6_and_a_triple_picks_its_own_entry` ties the claim to the AU
 /// entry pick.
-pub const PROTOCOL: u32 = 4 << 16;
+pub const PROTOCOL: u32 = 5 << 16;
 
-// The claim's major is the pinned summoner-proto's, and its minor never runs ahead of the pinned codec's (at 4.0 the
-// minor half holds trivially; it is kept for the first 4.x addition).
+// The claim's major is the pinned summoner-proto's, and its minor never runs ahead of the pinned codec's (at 5.0 the
+// minor half holds trivially; it is kept for the first 5.x addition).
 #[allow(clippy::absurd_extreme_comparisons)]
 const _: () = assert!(
     PROTOCOL >> 16 == summoner_proto::layout::ABI_VERSION >> 16

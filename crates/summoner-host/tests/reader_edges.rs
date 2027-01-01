@@ -937,10 +937,10 @@ fn a_child_without_a_log_folder_still_has_its_drainer_and_takes_log_set() {
 fn the_hello_claims_3_6_and_log_set_is_answered_inline() {
     let (mut c, dir) = logged_child("p36-inline", "all=info");
     let h = c.hello.clone().expect("a hello reply");
-    // 4.0 carries 3.6's log.set; the host application sends it to any 4.x child (no per-minor gate).
+    // 5.0 carries 3.6's log.set; the host application sends it to any 5.x child (no per-minor gate).
     assert!(
-        h.protocol >> 16 == 4,
-        "the child claims 4.x, which carries 3.6's log.set: {:#x}",
+        h.protocol >> 16 == 5,
+        "the child claims 5.x, which carries 3.6's log.set: {:#x}",
         h.protocol
     );
     assert!(c.load_slots(61, Some, &[r#"{"format":"fake","fake":{"name":"g"}}"#]));

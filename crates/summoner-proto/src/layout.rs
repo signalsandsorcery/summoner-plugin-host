@@ -1,4 +1,4 @@
-//! The byte-exact region (protocol 4.x; the region bytes are 3.1's, additive), the child page, and the control frame header: offsets as constants, checked at compile time, plus the field table a C header can be generated from
+//! The byte-exact region (protocol 5.x), the child page, and the control frame header: offsets as constants, checked at compile time, plus the field table a C header can be generated from
 //! ([`SECTIONS`]). Little-endian; every field a naturally aligned `u32` / `u64`; `f32` / `f64` stored as bits.
 //!
 //! Region: `[0, 128)` header (supervisor, once) · `[128, 256)` doorbell line (supervisor; `ping` by the supervisor) · `[256, 384)`
@@ -7,6 +7,11 @@
 
 /// `"SASC"`.
 pub const MAGIC: u32 = 0x4353_4153;
+/// Protocol 5.0 (a major bump: the region's bytes changed, and neither side can read the other's). The region holds up to
+/// 16 channels, a second input (`auxIn`), a plane of note expressions and one of SysEx messages, and up to 256 parameter
+/// changes a block, each with its frame in the block. Everything up to 4.4 below is part of 5.0, on every system. The next
+/// additive change takes 5.1.
+///
 /// Protocol 4.0 (a major bump; the host application and the child are a pinned pair, so there is no 3.x path: each side
 /// refuses the other major with the existing version-mismatch error): `SlotDesc.plugin` ([`crate::plugin::PluginRef`])
 /// replaces the 3.x description XML, `scanned.classes` ([`crate::plugin::ScanClass`], raw facts) replaces `descriptions`,
@@ -33,21 +38,16 @@ pub const MAGIC: u32 = 0x4353_4153;
 /// the `slot.reactivated` event, `latencyFrames` at +140 removed and reserved, and the `state.set`
 /// mode `sasp` (the state blob's framing). Both children check only the major.
 ///
-/// 4.1 is the Windows-only additive minor (a Windows host application and child advertise it: `chain.load`'s `fanSlot`, the
-/// `editor.open` receipt's `editorWindow`, the FanOut registration region); on unix the constant stays 4.0, so
-/// every unix byte is unchanged, and a unix host application accepts any 4.x. The next unix additive change takes 4.2, never 4.1.
+/// 4.1 was the Windows-only additive minor (a Windows host application and child advertised it: `chain.load`'s `fanSlot`, the
+/// `editor.open` receipt's `editorWindow`, the FanOut registration region); on unix the constant stayed
+/// 4.0.
 ///
-/// 4.2, 4.3 and 4.4 are negotiated on the control channel (`codec::PARAM_EDIT_RECEIPTS_PROTOCOL`,
+/// 4.2, 4.3 and 4.4 were negotiated on the control channel (`codec::PARAM_EDIT_RECEIPTS_PROTOCOL`,
 /// `codec::HAND_TURNS_PROTOCOL`, `codec::OWN_BELL_PROTOCOL`): the region is 4.0's, unchanged.
-#[cfg(not(windows))]
-pub const ABI_VERSION: u32 = 4 << 16;
+pub const ABI_VERSION: u32 = 5 << 16;
 /// Protocol 4.1's Windows-only additive layout (the Windows port's file).
 #[cfg(windows)]
 pub mod win41;
-
-/// The protocol version, Windows: 4.1 (see the unix constant's note).
-#[cfg(windows)]
-pub const ABI_VERSION: u32 = (4 << 16) | 1;
 
 /// One cache line of the region: 128 bytes.
 pub const LINE: usize = 128;

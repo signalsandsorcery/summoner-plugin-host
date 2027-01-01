@@ -715,11 +715,11 @@ fn the_hello_claims_3_6_and_a_triple_picks_its_own_entry() {
         panic!("the chain loaded");
     };
     let claimed = rig.bridge.counters().child_protocol();
-    // 4.x carries 3.5's entry pick; the host application sends an AU slot to any verified 4.x child (it has no 3.5
+    // 5.x carries 3.5's entry pick; the host application sends an AU slot to any verified 5.x child (it has no 3.5
     // gate).
     assert!(
-        claimed >> 16 == 4,
-        "the child's hello says 4.x, which carries 3.5's AU entry pick: {claimed:#x}"
+        claimed >> 16 == 5,
+        "the child's hello says 5.x, which carries 3.5's AU entry pick: {claimed:#x}"
     );
     assert!(slots[0].ok && slots[1].ok, "A and B loaded");
     // B is the liar (the gain core's ids plus its repeats of id 0); A is the plain gain. A pick of the first entry
@@ -748,8 +748,8 @@ fn an_instrument_that_refused_its_inputs_is_named_on_chain_ready() {
     let mut rig = Rig::start("au-inputs-refused");
     assert_eq!(
         rig.bridge.counters().child_protocol(),
-        4 << 16,
-        "the hello claims 4.0, which carries 3.9/3.10's slot notices"
+        5 << 16,
+        "the hello claims 5.0, which carries 3.9/3.10's slot notices"
     );
     let mut sp = spec(&[&au_xml(
         "summoner-lab-synthinstrict",
