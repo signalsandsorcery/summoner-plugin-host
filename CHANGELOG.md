@@ -23,7 +23,19 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 
 ### Added
 
+- **CLAP plugins**, beside VST3 and Audio Units: scanned, loaded and saved as they are. `PluginRef::clap` names one.
+- Up to 16 channels, and 256 parameter changes in a block. It was 8 and 64.
+- A parameter change has a frame within the block (`ParamChange::at`).
+- A second input for a side chain, expression for a single note (`NoteExpression`) and SysEx messages of up to 256 bytes.
+  `BlockEvents` brings them to a live chain, and `RenderBlock` to a render.
 - `summoner-testkit`: the fake host's `crashlog@<phase>` works on Windows too.
+
+### Changed
+
+- The shared memory between the library and the host program has another layout. Ship both from the same version: a chain does
+  not load with a host program of 0.4.3.
+- `summoner-proto`: `Geometry` has a new field, `aux_in_channels`, and `PluginKey` a new variant, `Clap`. Code that writes
+  out the one or matches every one of the other has to name it.
 
 ## 0.4.3 (2026-12-24)
 
