@@ -1,10 +1,10 @@
-//! `summoner-web`: Web plugin host model for Signals & Sorcery Studio and Grimoire.
+//! `summoner-web`: Web plugin host model for Signals & Sorcery Lab and Grimoire.
 //!
 //! Solves third-party and built-in plugin hosting in browser environments:
 //! 1. **`FamiliarWasm`:** Portable Rust/C++ DSP modules (`familiar-wasm-abi`) instantiated inside the `AudioWorklet`.
 //! 2. **`Wam2`:** Open-standard Web Audio Modules 2.0 (`descriptor.json` + ESM `WamNode`/`WamProcessor`).
 //! 3. **`CompanionBridge`:** Optional authenticated `localhost` link to a native `grimoire-daemon` / `summoner-host`
-//!    for rendering local VST3/AU plugins when Web Studio runs on a desktop OS, with graceful fallback when absent.
+//!    for rendering local VST3/AU plugins when Web Lab runs on a desktop OS, with graceful fallback when absent.
 //! 4. **`WebInstrument`:** Instruments built against Familiar's web instrument ABI (for example the Surge XT port),
 //!    each its own runtime-loaded Emscripten module, so its licence never reaches the host's code.
 #![forbid(unsafe_code)]
@@ -68,7 +68,7 @@ impl Wam2Descriptor {
     }
 }
 
-/// How a plugin is hosted in Web Studio / Web Grimoire.
+/// How a plugin is hosted in Web Lab / Web Grimoire.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 #[non_exhaustive]
@@ -110,7 +110,7 @@ pub enum WebPluginSource {
     },
 }
 
-/// Result of resolving a plugin load on Web Studio.
+/// Result of resolving a plugin load on Web Lab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LoadResolution {
@@ -173,7 +173,7 @@ impl fmt::Display for WebHostError {
 
 impl std::error::Error for WebHostError {}
 
-/// Registry and load resolver for Web Studio / Web Grimoire plugins.
+/// Registry and load resolver for Web Lab / Web Grimoire plugins.
 #[derive(Default)]
 pub struct WebPluginHost {
     companion_connected: bool,
