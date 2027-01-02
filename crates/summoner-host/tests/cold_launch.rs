@@ -8,7 +8,7 @@
 //! Each trial: a copy of the dist child re-signed with a unique identifier (a new code directory hash, so the system
 //! has never validated it: a cold first exec), launched once in a fresh process of this test binary (cold), then the
 //! same copy again in another fresh process (the system warm). The host application's budgets: 500 ms cold, the hard
-//! hello deadline 2 s (`HELLO_DEADLINE`).
+//! hello deadline (`HELLO_DEADLINE`).
 mod common;
 
 use common::*;

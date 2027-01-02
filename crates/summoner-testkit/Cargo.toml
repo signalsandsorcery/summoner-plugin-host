@@ -50,6 +50,11 @@ harness = false
 name = "many_chains"
 harness = false
 
+# A child that never gives its first answer.
+[[test]]
+name = "first_answer"
+harness = false
+
 # A save burst the child never answers.
 [[test]]
 name = "burst_unanswered"

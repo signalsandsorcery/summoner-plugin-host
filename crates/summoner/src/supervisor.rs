@@ -115,8 +115,10 @@ pub const ATTEMPTS: u32 = 3;
 pub const CHILD_FDS: usize = 3;
 /// A `hello` reply not verified this long after the
 /// `hello` was sent is a no-blame kill, with an attempt counted. Evaluated on the 250 ms tick, so the kill
-/// lands at most one tick after it is due (as the respawn thresholds).
-pub const HELLO_DEADLINE: Duration = Duration::from_secs(2);
+/// lands at most one tick after it is due (as the respawn thresholds). Longer on Windows: on a
+/// busy computer a healthy child's first answer was measured at more than 2 s there (a virus scanner may look at a new
+/// process first). It is the limit of a new child's first answer only.
+pub const HELLO_DEADLINE: Duration = Duration::from_secs(if cfg!(windows) { 5 } else { 2 });
 
 /// Until the incarnation's `hello` reply is verified, the only frame sent to it is `hello`. The mutation
 /// check (`--cfg mutant_pre_hello_sends`, never in a normal build) restores the old pipelining (every chain's
@@ -1781,7 +1783,7 @@ pub struct ControlCounters {
     pub(crate) attribution_run: AtomicU32,
     /// The warm-spawn budget, 100 ms (every spawn after a process's first). Not in the layout,
     /// for tests and logs: the last incarnation's `hello` round trip, from its send to its verified reply (decoded,
-    /// major checked), in real time (ns), stored before its `ChildUp` is emitted. The 2 s [`HELLO_DEADLINE`] stays the
+    /// major checked), in real time (ns), stored before its `ChildUp` is emitted. The [`HELLO_DEADLINE`] stays the
     /// hard kill ceiling.
     pub(crate) hello_rtt_ns: AtomicU64,
     /// The cold-launch budget, ≤ 500 ms (a process's first spawn). Not in the layout, for tests
@@ -2039,7 +2041,7 @@ impl ControlCounters {
 
     /// The warm-spawn budget, 100 ms (every spawn after a process's first). Not in the layout,
     /// for tests and logs: the last incarnation's `hello` round trip, from its send to its verified reply (decoded,
-    /// major checked), in real time (ns), stored before its `ChildUp` is emitted. The 2 s [`HELLO_DEADLINE`] stays the
+    /// major checked), in real time (ns), stored before its `ChildUp` is emitted. The [`HELLO_DEADLINE`] stays the
     /// hard kill ceiling.
     pub fn hello_rtt_ns(&self) -> u64 {
         self.hello_rtt_ns.load(Ordering::Acquire)

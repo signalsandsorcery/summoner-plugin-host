@@ -22,6 +22,8 @@ Summoner is pre-1.0: a minor release may change the public API. Each such change
 - Windows: a scan report counts the bytes of the child's stderr that were lost because the child wrote faster than they
   were read. They are in `Captured::total`, `Captured::cut` is true and the marker names how many are gone; before, such a
   report looked complete.
+- Windows: a new host program has 5 s for its first answer, not 2 (`supervisor::HELLO_DEADLINE`). On a busy computer a healthy
+  one was ended and started again. macOS and Linux keep 2 s.
 
 ### Added
 
