@@ -230,23 +230,20 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 [[package]]
 name = "runecraft-contracts"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72c34a9925dc5187c134d99450818d73138a7e4478b8437e4c4f1439a6d0d1f7"
+source = "git+https://github.com/signalsandsorcery/runecraft-audio-core.git?rev=9461e6ed996c184f0048b790a9ed0c851f979e41#9461e6ed996c184f0048b790a9ed0c851f979e41"
 
 [[package]]
 name = "runecraft-core"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39bb364f141243c260973e589248091987abd6cbc7554a666cc712bd4ed7b020"
+source = "git+https://github.com/signalsandsorcery/runecraft-audio-core.git?rev=9461e6ed996c184f0048b790a9ed0c851f979e41#9461e6ed996c184f0048b790a9ed0c851f979e41"
 dependencies = [
  "loom",
 ]
 
 [[package]]
 name = "runecraft-ipc"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "314b75261d30a1bfd42b8b9db0180db7583c0957629f000c79b138f79117508c"
+version = "0.4.2"
+source = "git+https://github.com/signalsandsorcery/runecraft-audio-core.git?rev=9461e6ed996c184f0048b790a9ed0c851f979e41#9461e6ed996c184f0048b790a9ed0c851f979e41"
 dependencies = [
  "libc",
  "runecraft-rt",
@@ -256,8 +253,7 @@ dependencies = [
 [[package]]
 name = "runecraft-log"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48b3ec1a71db1bee596752f7b36b76d712ebadb9d2479a2e523122c8366e3be7"
+source = "git+https://github.com/signalsandsorcery/runecraft-audio-core.git?rev=9461e6ed996c184f0048b790a9ed0c851f979e41#9461e6ed996c184f0048b790a9ed0c851f979e41"
 dependencies = [
  "runecraft-contracts",
  "runecraft-ipc",
@@ -268,8 +264,7 @@ dependencies = [
 [[package]]
 name = "runecraft-rt"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "443a0020fd232c9f32f3760109232be4673f1229c6fc1fe461eb72bfb95938c3"
+source = "git+https://github.com/signalsandsorcery/runecraft-audio-core.git?rev=9461e6ed996c184f0048b790a9ed0c851f979e41#9461e6ed996c184f0048b790a9ed0c851f979e41"
 dependencies = [
  "libc",
  "loom",

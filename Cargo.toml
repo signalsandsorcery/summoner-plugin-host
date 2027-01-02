@@ -28,10 +28,10 @@ summoner-probe-bin = { path = "crates/summoner-probe-bin" }
 summoner-testproc = { path = "crates/summoner-testproc" }
 summoner-host = { path = "crates/summoner-host" }
 orrery-time = "0.4.0"
-runecraft-contracts = "0.4.1"
-runecraft-ipc = "0.4.1"
-runecraft-log = "0.4.1"
-runecraft-rt = "0.4.1"
+runecraft-contracts = { git = "https://github.com/signalsandsorcery/runecraft-audio-core.git", rev = "9461e6ed996c184f0048b790a9ed0c851f979e41" }
+runecraft-ipc = { git = "https://github.com/signalsandsorcery/runecraft-audio-core.git", rev = "9461e6ed996c184f0048b790a9ed0c851f979e41" }
+runecraft-log = { git = "https://github.com/signalsandsorcery/runecraft-audio-core.git", rev = "9461e6ed996c184f0048b790a9ed0c851f979e41" }
+runecraft-rt = { git = "https://github.com/signalsandsorcery/runecraft-audio-core.git", rev = "9461e6ed996c184f0048b790a9ed0c851f979e41" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
