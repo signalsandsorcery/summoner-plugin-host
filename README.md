@@ -16,6 +16,8 @@ us how it goes.
 The crates described below, the library and the host program, are in this repository. The library crates
 (`summoner`, `summoner-proto`, `summoner-rt` and `summoner-plugin`) are on crates.io. The host program is built from
 this repository. While the version is 0.x a new one can rename things, and the changelog says what changed.
+This page describes the main branch, which is ahead of 0.4.3, the newest version on crates.io: CLAP, side chains and protocol 5.0
+are not in 0.4.3. The [changelog](CHANGELOG.md) has the whole list under "Unreleased".
 
 **Documentation:** [signalsandsorcery.com/components/summoner-plugin-host](https://signalsandsorcery.com/components/summoner-plugin-host/) · [all components](https://signalsandsorcery.com/components/) · [for agents](https://signalsandsorcery.com/#for-agents) · [llms.txt](https://signalsandsorcery.com/llms.txt)
 
@@ -181,6 +183,7 @@ Failure behaviour is the feature, so it is spelled out:
 |---|---|---|
 | The helper crashes | respawns it with backoff (a few attempts), reloads every chain with its last known state | `ChainDown`, then `ChainReady` again |
 | A plugin crashes the helper | blames the slot it was running in and quarantines that plugin as an empty pass-through | the chain comes back with that slot marked quarantined |
+| A new helper gives no first answer (5 s on Windows, 2 s elsewhere) | kills it and starts another, as after a crash; no plugin is blamed | `ChainDown` with reason `protocol`, then `ChainReady` if the next one answers |
 | The helper stops answering | the wedge detector kills it and treats it as a crash | `ChainDown` with reason `wedge` |
 | The helper speaks a different protocol version | refuses it and doesn't respawn | `ChainDown` with reason `incompatible` |
 | The helper is started with bad arguments | treats it as your error, not the plugin's, and doesn't respawn | `ChainDown` with reason `usage` |
@@ -262,8 +265,8 @@ fixtures need those built too, with CMake and Ninja: `tools/build-plugins.sh --f
 | Platform | Plug-in formats | Coverage |
 | --- | --- | --- |
 | macOS (Apple silicon) | VST3, Audio Unit, CLAP | Host and lab plug-in tests |
-| Windows (x86_64) | VST3, CLAP | [Host and lab VST3 plug-in tests](.github/workflows/ci.yml#L129-L143) |
-| Linux (x86_64) | VST3, CLAP | [Host and lab VST3 plug-in tests](.github/workflows/ci.yml#L78-L83) |
+| Windows (x86_64) | VST3, CLAP | [Host and lab VST3 and CLAP plug-in tests](.github/workflows/ci.yml#L129-L143) |
+| Linux (x86_64) | VST3, CLAP | [Host and lab VST3 and CLAP plug-in tests](.github/workflows/ci.yml#L78-L83) |
 
 The lab tests cover the repository's own plug-in fixtures. Use the platform-specific workflow and tests to check the behavior you need before relying on a third-party plug-in.
 
@@ -305,9 +308,10 @@ copied into this repository; see [VENDORED.md](VENDORED.md).
 ## The Signals & Sorcery components
 
 Signals & Sorcery is a platform for creating and playing interactive music
-([signalsandsorcery.com](https://signalsandsorcery.com)). An artist writes a song in the desktop app and exports one
-`.sasplay` file, and a listener chooses a path through it in the Minstrel player. The desktop app ships on the web at [Web Lab](https://signalsandsorceryapi.com/lab/) and on desktop as Lab
-(Lab is its planned name) and exports linear audio. Interactive export and the player are in development.
+([signalsandsorcery.com](https://signalsandsorcery.com)). An artist writes a song in Lab, the desktop app, or in
+[Web Lab](https://signalsandsorceryapi.com/lab/), its edition for the browser. Web Lab exports it as one `.sasplay` file or
+publishes it, and a listener chooses a path through it in the Minstrel player. Lab's current installers export linear audio;
+their interactive export is in the source and comes with a later release.
 
 The apps are built from the open-source components below. Each one is useful on its own, and together they make a
 complete engine for audio applications and DAWs. Components meet at small published interfaces (traits, plain data
